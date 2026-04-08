@@ -29,6 +29,8 @@ jobs:
           DATABASE_URL: postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GITHUB_CLIENT_ID: ${{ secrets.GH_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.GH_CLIENT_SECRET }}
 
       - name: Copy app to VPS
         uses: appleboy/scp-action@v0.1.7
@@ -79,6 +81,8 @@ jobs:
             GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
             GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
             GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
+            GITHUB_CLIENT_ID=${{ secrets.GH_CLIENT_ID }}
+            GITHUB_CLIENT_SECRET=${{ secrets.GH_CLIENT_SECRET }}
             NODE_ENV=production
             ENVEOF
 
