@@ -26,9 +26,19 @@ jobs:
           BETTER_AUTH_URL: http://${{ secrets.VPS_HOST }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          DATABASE_URL: postgresql://careerops:careerops_db_pass@localhost:5432/careerops
+          DATABASE_URL: postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
 
-      - name: Deploy to VPS
+      - name: Copy app to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          source: ".next,public,package.json,package-lock.json,next.config.mjs"
+          target: /var/www/hireloop
+          rm: false
+
+      - name: Setup VPS and restart app
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -37,7 +47,7 @@ jobs:
           script: |
             set -e
 
-            # Install Node.js 20 if not present
+            # Install Node.js 20 if not present or wrong version
             if ! command -v node &> /dev/null || [[ "$(node -v)" != v20* ]]; then
               curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
               apt-get install -y nodejs
@@ -48,50 +58,34 @@ jobs:
               npm install -g pm2
             fi
 
-            # Install nginx if not present
-            if ! command -v nginx &> /dev/null; then
-              apt-get install -y nginx
-            fi
-
             # Install PostgreSQL if not present
             if ! command -v psql &> /dev/null; then
               apt-get install -y postgresql postgresql-contrib
               systemctl enable postgresql
               systemctl start postgresql
-              # Create DB user and database
-              sudo -u postgres psql -c "CREATE USER careerops WITH PASSWORD 'careerops_db_pass';" 2>/dev/null || true
-              sudo -u postgres psql -c "CREATE DATABASE careerops OWNER careerops;" 2>/dev/null || true
+              sudo -u postgres psql -c "CREATE USER hireloop WITH PASSWORD 'hireloop_db_pass';" 2>/dev/null || true
+              sudo -u postgres psql -c "CREATE DATABASE hireloop OWNER hireloop;" 2>/dev/null || true
             fi
 
-            # Clone or pull latest code
-            if [ -d "/var/www/career-ops/.git" ]; then
-              cd /var/www/career-ops
-              git pull origin main
-            else
-              git clone https://github.com/Kakarot0105/career-ops.git /var/www/career-ops
-              cd /var/www/career-ops
-            fi
-
-            cd /var/www/career-ops
+            cd /var/www/hireloop
 
             # Write production env file
             cat > .env.production.local << ENVEOF
             BETTER_AUTH_URL=http://216.250.127.240
             BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}
-            DATABASE_URL=postgresql://careerops:careerops_db_pass@localhost:5432/careerops
+            DATABASE_URL=postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
             ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}
             NODE_ENV=production
             ENVEOF
 
-            # Install dependencies and build
-            npm ci
-            npm run build
+            # Install production dependencies
+            npm ci --omit=dev
 
             # Start or restart with PM2
-            if pm2 describe career-ops > /dev/null 2>&1; then
-              pm2 restart career-ops
+            if pm2 describe hireloop > /dev/null 2>&1; then
+              pm2 restart hireloop
             else
-              PORT=3000 pm2 start npm --name "career-ops" -- start
+              PORT=3000 pm2 start npm --name "hireloop" -- start
               pm2 save
               pm2 startup systemd -u root --hp /root | tail -1 | bash || true
             fi
@@ -105,7 +99,12 @@ jobs:
           script: |
             set -e
 
-            cat > /etc/nginx/sites-available/career-ops << 'NGINXEOF'
+            # Install nginx if not present
+            if ! command -v nginx &> /dev/null; then
+              apt-get install -y nginx
+            fi
+
+            cat > /etc/nginx/sites-available/hireloop << 'NGINXEOF'
             server {
                 listen 80;
                 server_name 216.250.127.240;
@@ -127,8 +126,7 @@ jobs:
             }
             NGINXEOF
 
-            # Enable site and remove default if present
-            ln -sf /etc/nginx/sites-available/career-ops /etc/nginx/sites-enabled/career-ops
+            ln -sf /etc/nginx/sites-available/hireloop /etc/nginx/sites-enabled/hireloop
             rm -f /etc/nginx/sites-enabled/default
 
             nginx -t && systemctl reload nginx
