@@ -26,7 +26,7 @@ jobs:
           BETTER_AUTH_URL: http://${{ secrets.VPS_HOST }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          DATABASE_URL: postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
+          DATABASE_URL: postgresql://careerops:careerops_db_pass@localhost:5432/careerops
 
       - name: Deploy to VPS
         uses: appleboy/ssh-action@v1.0.3
@@ -58,26 +58,27 @@ jobs:
               apt-get install -y postgresql postgresql-contrib
               systemctl enable postgresql
               systemctl start postgresql
-              sudo -u postgres psql -c "CREATE USER hireloop WITH PASSWORD 'hireloop_db_pass';" 2>/dev/null || true
-              sudo -u postgres psql -c "CREATE DATABASE hireloop OWNER hireloop;" 2>/dev/null || true
+              # Create DB user and database
+              sudo -u postgres psql -c "CREATE USER careerops WITH PASSWORD 'careerops_db_pass';" 2>/dev/null || true
+              sudo -u postgres psql -c "CREATE DATABASE careerops OWNER careerops;" 2>/dev/null || true
             fi
 
             # Clone or pull latest code
-            if [ -d "/var/www/hireloop/.git" ]; then
-              cd /var/www/hireloop
+            if [ -d "/var/www/career-ops/.git" ]; then
+              cd /var/www/career-ops
               git pull origin main
             else
-              git clone https://github.com/kakarot0105/Hireloop.git /var/www/hireloop
-              cd /var/www/hireloop
+              git clone https://github.com/Kakarot0105/career-ops.git /var/www/career-ops
+              cd /var/www/career-ops
             fi
 
-            cd /var/www/hireloop
+            cd /var/www/career-ops
 
             # Write production env file
             cat > .env.production.local << ENVEOF
             BETTER_AUTH_URL=http://216.250.127.240
             BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}
-            DATABASE_URL=postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
+            DATABASE_URL=postgresql://careerops:careerops_db_pass@localhost:5432/careerops
             ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}
             NODE_ENV=production
             ENVEOF
@@ -87,10 +88,10 @@ jobs:
             npm run build
 
             # Start or restart with PM2
-            if pm2 describe hireloop > /dev/null 2>&1; then
-              pm2 restart hireloop
+            if pm2 describe career-ops > /dev/null 2>&1; then
+              pm2 restart career-ops
             else
-              PORT=3000 pm2 start npm --name "hireloop" -- start
+              PORT=3000 pm2 start npm --name "career-ops" -- start
               pm2 save
               pm2 startup systemd -u root --hp /root | tail -1 | bash || true
             fi
@@ -104,7 +105,7 @@ jobs:
           script: |
             set -e
 
-            cat > /etc/nginx/sites-available/hireloop << 'NGINXEOF'
+            cat > /etc/nginx/sites-available/career-ops << 'NGINXEOF'
             server {
                 listen 80;
                 server_name 216.250.127.240;
@@ -126,7 +127,8 @@ jobs:
             }
             NGINXEOF
 
-            ln -sf /etc/nginx/sites-available/hireloop /etc/nginx/sites-enabled/hireloop
+            # Enable site and remove default if present
+            ln -sf /etc/nginx/sites-available/career-ops /etc/nginx/sites-enabled/career-ops
             rm -f /etc/nginx/sites-enabled/default
 
             nginx -t && systemctl reload nginx
