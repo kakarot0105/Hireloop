@@ -1,6 +1,6 @@
-# career-ops web
+# Hireloop
 
-Web interface for the career-ops AI job search pipeline. Evaluate job offers, track applications, and generate tailored CVs.
+Hireloop — Your job search, systematized. Evaluate job offers, track applications, and generate tailored CVs.
 
 ## Setup
 

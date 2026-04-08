@@ -24,7 +24,7 @@ export function Nav() {
               href="/"
               className="text-ctp-mauve font-bold text-lg tracking-tight"
             >
-              career-ops
+              Hireloop
             </Link>
             {session && (
               <div className="hidden sm:flex items-center gap-1">
