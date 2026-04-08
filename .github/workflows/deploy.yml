@@ -27,6 +27,8 @@ jobs:
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           DATABASE_URL: postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
       - name: Copy app to VPS
         uses: appleboy/scp-action@v0.1.7
@@ -75,6 +77,8 @@ jobs:
             BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}
             DATABASE_URL=postgresql://hireloop:hireloop_db_pass@localhost:5432/hireloop
             GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
+            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+            GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
             NODE_ENV=production
             ENVEOF
 
