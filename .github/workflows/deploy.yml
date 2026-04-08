@@ -23,6 +23,7 @@ jobs:
       - name: Build app
         run: npm run build
         env:
+          NEXT_PUBLIC_APP_URL: http://${{ secrets.VPS_HOST }}
           BETTER_AUTH_URL: http://${{ secrets.VPS_HOST }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
