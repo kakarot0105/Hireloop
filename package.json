@@ -9,9 +9,9 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.39.0",
     "better-auth": "^1.2.7",
     "better-sqlite3": "^12.8.0",
+    "groq-sdk": "^0.9.1",
     "next": "14.2.29",
     "pg": "^8.13.3",
     "react": "^18.3.1",

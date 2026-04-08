@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
-import Anthropic from "@anthropic-ai/sdk";
+import Groq from "groq-sdk";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -31,10 +31,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     return new Response(
-      JSON.stringify({ error: "ANTHROPIC_API_KEY not configured" }),
+      JSON.stringify({ error: "GROQ_API_KEY not configured" }),
       { status: 500 }
     );
   }
@@ -48,13 +48,19 @@ export async function POST(request: NextRequest) {
     userMessage += `\n\n---\n\nPerfil del candidato:\n${userProfile}`;
   }
 
-  const client = new Anthropic({ apiKey });
+  const client = new Groq({ apiKey });
 
-  const stream = client.messages.stream({
-    model: "claude-opus-4-5-20250514",
-    max_tokens: 8192,
-    system: systemPrompt || undefined,
-    messages: [{ role: "user", content: userMessage }],
+  const messages: Groq.Chat.ChatCompletionMessageParam[] = [];
+  if (systemPrompt) {
+    messages.push({ role: "system", content: systemPrompt });
+  }
+  messages.push({ role: "user", content: userMessage });
+
+  const stream = await client.chat.completions.create({
+    model: "llama-3.3-70b-versatile",
+    max_tokens: 4096,
+    messages,
+    stream: true,
   });
 
   const encoder = new TextEncoder();
@@ -62,12 +68,10 @@ export async function POST(request: NextRequest) {
   const readableStream = new ReadableStream({
     async start(controller) {
       try {
-        for await (const event of stream) {
-          if (
-            event.type === "content_block_delta" &&
-            event.delta.type === "text_delta"
-          ) {
-            controller.enqueue(encoder.encode(event.delta.text));
+        for await (const chunk of stream) {
+          const content = chunk.choices[0]?.delta?.content || "";
+          if (content) {
+            controller.enqueue(encoder.encode(content));
           }
         }
         controller.close();
