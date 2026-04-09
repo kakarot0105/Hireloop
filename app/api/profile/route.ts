@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       text = buffer.toString('utf8')
     } else if (filename.endsWith('.pdf')) {
       // @ts-ignore
-      const pdfParse = (await import('pdf-parse/lib/pdf-parse.js')).default
+      const pdfParse = (await import('pdf-parse')).default
       const data = await pdfParse(buffer)
       text = data.text
     } else if (filename.endsWith('.docx')) {
