@@ -1,32 +1,155 @@
 import { NextRequest, NextResponse } from 'next/server'
 import FirecrawlApp from '@mendable/firecrawl-js'
+import { headers } from 'next/headers'
+import { auth } from '@/lib/auth'
+import { getPool } from '@/lib/db'
 
-export async function POST(req: NextRequest) {
-  const { title, location } = await req.json()
-  const firecrawl = new FirecrawlApp({ apiKey: process.env.FIRECRAWL_API_KEY! })
+interface ScrapedJob {
+  title: string
+  company: string
+  location: string
+  salary: string
+  url: string
+  description: string
+  job_type: string
+}
 
-  const url = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(title)}&location=${encodeURIComponent(location)}&f_TPR=r86400`
-
-  const result = await firecrawl.scrape(url, { formats: ['markdown'] })
-  const markdown = result.markdown || ''
-
-  // Parse job listings from markdown
+function parseJobsFromMarkdown(markdown: string, defaultLocation: string): ScrapedJob[] {
   const lines = markdown.split('\n')
-  const jobs: Array<{title: string, company: string, location: string, url: string}> = []
+  const jobs: ScrapedJob[] = []
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (line.includes('linkedin.com/jobs/view/') && line.includes('[')) {
       const titleMatch = line.match(/\[([^\]]+)\]/)
       const urlMatch = line.match(/\(([^)]+linkedin\.com\/jobs\/view\/[^)]+)\)/)
-      const company = lines[i+1]?.replace(/^[-*]\s*/, '').trim() || ''
-      const loc = lines[i+2]?.replace(/^[-*]\s*/, '').trim() || location
-
       if (titleMatch && urlMatch) {
-        jobs.push({ title: titleMatch[1], company, location: loc, url: urlMatch[1] })
+        const company = lines[i + 1]?.replace(/^[-*#>\s]+/, '').trim() || ''
+        const loc = lines[i + 2]?.replace(/^[-*#>\s]+/, '').trim() || defaultLocation
+        const desc = lines[i + 3]?.replace(/^[-*#>\s]+/, '').trim() || ''
+        jobs.push({
+          title: titleMatch[1],
+          company,
+          location: loc,
+          salary: '',
+          url: urlMatch[1],
+          description: desc,
+          job_type: '',
+        })
       }
     }
   }
+  return jobs
+}
 
-  return NextResponse.json({ jobs: jobs.slice(0, 20) })
+function parseIndeedJobsFromMarkdown(markdown: string, defaultLocation: string): ScrapedJob[] {
+  const lines = markdown.split('\n')
+  const jobs: ScrapedJob[] = []
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.includes('indeed.com') && line.includes('[')) {
+      const titleMatch = line.match(/\[([^\]]+)\]/)
+      const urlMatch = line.match(/\((https?:\/\/[^)]+indeed\.com[^)]+)\)/)
+      if (titleMatch && urlMatch) {
+        const company = lines[i + 1]?.replace(/^[-*#>\s]+/, '').trim() || ''
+        const loc = lines[i + 2]?.replace(/^[-*#>\s]+/, '').trim() || defaultLocation
+        const salary = lines[i + 3]?.replace(/^[-*#>\s]+/, '').trim() || ''
+        jobs.push({
+          title: titleMatch[1],
+          company,
+          location: loc,
+          salary: salary.includes('$') || salary.toLowerCase().includes('hour') ? salary : '',
+          url: urlMatch[1],
+          description: '',
+          job_type: '',
+        })
+      }
+    }
+  }
+  return jobs
+}
+
+export async function POST(req: NextRequest) {
+  const session = await auth.api.getSession({ headers: headers() })
+  if (!session?.user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const { role, salaryMin, jobType, location } = await req.json()
+  if (!role?.trim()) {
+    return NextResponse.json({ error: 'Role is required' }, { status: 400 })
+  }
+
+  const firecrawl = new FirecrawlApp({ apiKey: process.env.FIRECRAWL_API_KEY! })
+  const loc = location?.trim() || ''
+  const allJobs: ScrapedJob[] = []
+
+  // Scrape LinkedIn
+  try {
+    const linkedinUrl = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(loc)}`
+    const result = await firecrawl.scrape(linkedinUrl, { formats: ['markdown'] })
+    const md = result.markdown || ''
+    const parsed = parseJobsFromMarkdown(md, loc)
+    allJobs.push(...parsed)
+  } catch {
+    // LinkedIn scrape failed, continue
+  }
+
+  // Scrape Indeed
+  try {
+    const indeedUrl = `https://www.indeed.com/jobs?q=${encodeURIComponent(role)}&l=${encodeURIComponent(loc)}`
+    const result = await firecrawl.scrape(indeedUrl, { formats: ['markdown'] })
+    const md = result.markdown || ''
+    const parsed = parseIndeedJobsFromMarkdown(md, loc)
+    allJobs.push(...parsed)
+  } catch {
+    // Indeed scrape failed, continue
+  }
+
+  // Deduplicate by URL
+  const seen = new Set<string>()
+  const uniqueJobs = allJobs.filter((j) => {
+    if (seen.has(j.url)) return false
+    seen.add(j.url)
+    return true
+  })
+
+  const jobs = uniqueJobs.slice(0, 25)
+
+  // Save to DB and trigger tailoring
+  const pool = getPool()
+  const savedIds: string[] = []
+
+  for (const job of jobs) {
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO scraped_jobs (user_id, title, company, location, salary, job_type, url, description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT DO NOTHING
+         RETURNING id`,
+        [
+          session.user.id,
+          job.title,
+          job.company,
+          job.location,
+          job.salary,
+          jobType !== 'any' ? jobType : job.job_type,
+          job.url,
+          job.description,
+        ]
+      )
+      if (rows[0]?.id) savedIds.push(rows[0].id)
+    } catch {
+      // skip insert errors
+    }
+  }
+
+  // Trigger tailoring non-blocking
+  const baseUrl = process.env.BETTER_AUTH_URL || 'http://localhost:3000'
+  for (const jobId of savedIds) {
+    fetch(`${baseUrl}/api/tailor/${jobId}`, { method: 'POST' }).catch(() => {})
+  }
+
+  return NextResponse.json({ jobs })
 }

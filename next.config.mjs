@@ -4,6 +4,10 @@ const nextConfig = {
     serverComponentsExternalPackages: [
       "@anthropic-ai/sdk",
       "@mendable/firecrawl-js",
+      "pdf-parse",
+      "mammoth",
+      "openai",
+      "resend",
     ],
   },
 };
