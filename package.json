@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@mendable/firecrawl-js": "^4.18.1",
     "better-auth": "^1.2.7",
     "better-sqlite3": "^12.8.0",
     "groq-sdk": "^0.9.1",

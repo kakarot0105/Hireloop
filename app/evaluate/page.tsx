@@ -2,12 +2,15 @@
 
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useRef } from "react";
-import { Button, Card, Textarea, Label } from "@/components/ui";
+import { useEffect, useState, useRef, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { Button, Card, Textarea, Label, Input } from "@/components/ui";
 
-export default function EvaluatePage() {
+function EvaluateForm() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const [jobUrl, setJobUrl] = useState(searchParams.get("url") || "");
   const [jobDescription, setJobDescription] = useState("");
   const [userProfile, setUserProfile] = useState("");
   const [result, setResult] = useState("");
@@ -21,6 +24,18 @@ export default function EvaluatePage() {
     }
   }, [isPending, session, router]);
 
+  // Pre-load saved resume
+  useEffect(() => {
+    if (session) {
+      fetch("/api/profile")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.resume_text) setUserProfile(d.resume_text);
+        })
+        .catch(() => {});
+    }
+  }, [session]);
+
   if (isPending) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -32,7 +47,7 @@ export default function EvaluatePage() {
   if (!session) return null;
 
   async function handleEvaluate() {
-    if (!jobDescription.trim()) return;
+    if (!jobDescription.trim() && !jobUrl.trim()) return;
 
     setLoading(true);
     setResult("");
@@ -43,7 +58,8 @@ export default function EvaluatePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          jobDescription,
+          jobUrl: jobUrl || undefined,
+          jobDescription: jobDescription || undefined,
           userProfile: userProfile || undefined,
         }),
       });
@@ -84,25 +100,36 @@ export default function EvaluatePage() {
   }
 
   async function handleSave() {
-    const companyMatch = result.match(
-      /(?:empresa|company|compan[ií]a)[:\s]*([^\n|]+)/i
-    );
-    const roleMatch = result.match(
-      /(?:rol|role|puesto|title|cargo)[:\s]*([^\n|]+)/i
-    );
-    const scoreMatch = result.match(
-      /(?:score|puntuaci[oó]n|nota)[:\s]*(\d+\.?\d*)/i
-    );
+    // Try to parse JSON result for structured data
+    let company = null;
+    let role = null;
+    let score = null;
+    try {
+      const jsonMatch = result.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        score = parsed.score || null;
+        role = parsed.summary ? parsed.summary.slice(0, 60) : null;
+      }
+    } catch {
+      // Fallback regex
+      const companyMatch = result.match(/(?:company)[:\s]*([^\n|]+)/i);
+      const roleMatch = result.match(/(?:role|title)[:\s]*([^\n|]+)/i);
+      const scoreMatch = result.match(/"score"[:\s]*"([A-F])"/i);
+      company = companyMatch?.[1]?.trim() || null;
+      role = roleMatch?.[1]?.trim() || null;
+      score = scoreMatch?.[1]?.trim() || null;
+    }
 
     try {
       const res = await fetch("/api/applications", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          company: companyMatch?.[1]?.trim() || null,
-          role: roleMatch?.[1]?.trim() || null,
-          score: scoreMatch?.[1]?.trim() || null,
-          job_description: jobDescription,
+          company,
+          role,
+          score,
+          job_description: jobDescription || jobUrl,
           evaluation_report: result,
         }),
       });
@@ -120,16 +147,28 @@ export default function EvaluatePage() {
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Evaluate Job Offer</h1>
         <p className="text-ctp-subtext0 mt-1">
-          Paste a job description to get a comprehensive A-F evaluation
+          Paste a job URL or description to get an A-F evaluation
         </p>
       </div>
 
       <div className="space-y-6">
         <div>
-          <Label htmlFor="jd">Job Description</Label>
+          <Label htmlFor="url">Job URL (Firecrawl will scrape it automatically)</Label>
+          <Input
+            id="url"
+            type="url"
+            placeholder="https://www.linkedin.com/jobs/view/..."
+            value={jobUrl}
+            onChange={(e) => setJobUrl(e.target.value)}
+            disabled={loading}
+          />
+        </div>
+
+        <div>
+          <Label htmlFor="jd">Job Description (paste if no URL, or to supplement)</Label>
           <Textarea
             id="jd"
-            rows={12}
+            rows={10}
             placeholder="Paste the full job description here..."
             value={jobDescription}
             onChange={(e) => setJobDescription(e.target.value)}
@@ -139,12 +178,12 @@ export default function EvaluatePage() {
 
         <div>
           <Label htmlFor="profile">
-            Your Profile / CV (optional — enhances matching)
+            Your Resume (auto-loaded from Profile — edit here to override)
           </Label>
           <Textarea
             id="profile"
             rows={6}
-            placeholder="Paste your CV or a summary of your experience..."
+            placeholder="Paste your CV or experience summary..."
             value={userProfile}
             onChange={(e) => setUserProfile(e.target.value)}
             disabled={loading}
@@ -153,7 +192,7 @@ export default function EvaluatePage() {
 
         <Button
           onClick={handleEvaluate}
-          disabled={loading || !jobDescription.trim()}
+          disabled={loading || (!jobDescription.trim() && !jobUrl.trim())}
           size="lg"
           className="w-full sm:w-auto"
         >
@@ -163,7 +202,7 @@ export default function EvaluatePage() {
               Evaluating...
             </span>
           ) : (
-            "Evaluate with Claude"
+            "Evaluate"
           )}
         </Button>
 
@@ -191,5 +230,19 @@ export default function EvaluatePage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function EvaluatePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
+        </div>
+      }
+    >
+      <EvaluateForm />
+    </Suspense>
   );
 }
