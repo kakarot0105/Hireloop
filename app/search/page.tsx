@@ -2,7 +2,7 @@
 
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Card, Label } from "@/components/ui";
 
 interface ScrapedJob {
@@ -19,7 +19,7 @@ const JOB_TYPES = ["Any", "Full Time", "Contract", "C2C"];
 const FREQUENCIES = ["Daily", "Weekly", "Bi-weekly"];
 
 export default function SearchPage() {
-  const { data: session, isPending } = useSession();
+  const { data: session } = useSession();
   const router = useRouter();
 
   // Search form
@@ -38,22 +38,6 @@ export default function SearchPage() {
   const [schedHour, setSchedHour] = useState(8);
   const [schedSaving, setSchedSaving] = useState(false);
   const [schedSaved, setSchedSaved] = useState(false);
-
-  useEffect(() => {
-    if (!isPending && !session) {
-      router.push("/");
-    }
-  }, [isPending, session, router]);
-
-  if (isPending) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
-
-  if (!session) return null;
 
   async function handleSearch() {
     if (!role.trim()) return;
@@ -212,9 +196,11 @@ export default function SearchPage() {
           <p className="text-sm text-ctp-subtext0">
             Found {jobs.length} job{jobs.length !== 1 ? "s" : ""}
           </p>
-          <Button variant="secondary" size="sm" onClick={() => setShowSchedule(true)}>
-            Schedule this search
-          </Button>
+          {session && (
+            <Button variant="secondary" size="sm" onClick={() => setShowSchedule(true)}>
+              Schedule this search
+            </Button>
+          )}
         </div>
       )}
 
