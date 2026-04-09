@@ -8,10 +8,10 @@ import { Button, Card, Textarea, Label } from "@/components/ui";
 export default function ProfilePage() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
-  const [resumeText, setResumeText] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [resume, setResume] = useState("");
+  const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
     if (!isPending && !session) {
@@ -20,18 +20,19 @@ export default function ProfilePage() {
   }, [isPending, session, router]);
 
   useEffect(() => {
-    if (session) {
-      fetch("/api/profile")
-        .then((res) => res.json())
-        .then((data) => {
-          setResumeText(data.resume_text || "");
-          setLoading(false);
-        })
-        .catch(() => setLoading(false));
-    }
+    if (!session?.user?.id) return;
+    fetch("/api/profile", {
+      headers: { "x-user-id": session.user.id },
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        setResume(data.resume || "");
+        setFetching(false);
+      })
+      .catch(() => setFetching(false));
   }, [session]);
 
-  if (isPending || (session && loading)) {
+  if (isPending || fetching) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
@@ -42,29 +43,26 @@ export default function ProfilePage() {
   if (!session) return null;
 
   async function handleSave() {
-    setSaving(true);
+    setLoading(true);
     setSaved(false);
     try {
-      const res = await fetch("/api/profile", {
+      await fetch("/api/profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resume_text: resumeText }),
+        body: JSON.stringify({ resumeText: resume, userId: session!.user.id }),
       });
-      if (res.ok) {
-        setSaved(true);
-        setTimeout(() => setSaved(false), 3000);
-      }
+      setSaved(true);
     } finally {
-      setSaving(false);
+      setLoading(false);
     }
   }
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Your Profile</h1>
         <p className="text-ctp-subtext0 mt-1">
-          Save your resume here — it will be pre-loaded when you evaluate jobs or generate CVs
+          Save your resume here — it will be used automatically when evaluating jobs
         </p>
       </div>
 
@@ -75,40 +73,18 @@ export default function ProfilePage() {
             <Textarea
               id="resume"
               rows={20}
-              placeholder="Paste your full resume or CV here in plain text or markdown...
-
-Example:
-# John Doe
-john@example.com | linkedin.com/in/johndoe
-
-## Experience
-### Senior Engineer @ Acme Corp (2021–present)
-- Led team of 5 engineers building microservices platform
-- Reduced API latency by 40% through caching strategy
-..."
-              value={resumeText}
+              placeholder="Paste your resume or CV here in plain text or markdown..."
+              value={resume}
               onChange={(e) => {
-                setResumeText(e.target.value);
+                setResume(e.target.value);
                 setSaved(false);
               }}
-              disabled={saving}
+              disabled={loading}
             />
           </div>
-
           <div className="flex items-center gap-3">
-            <Button
-              onClick={handleSave}
-              disabled={saving}
-              size="lg"
-            >
-              {saving ? (
-                <span className="flex items-center gap-2">
-                  <span className="w-4 h-4 border-2 border-ctp-base border-t-transparent rounded-full animate-spin" />
-                  Saving...
-                </span>
-              ) : (
-                "Save Resume"
-              )}
+            <Button onClick={handleSave} disabled={loading || !resume.trim()}>
+              {loading ? "Saving..." : "Save Resume"}
             </Button>
             {saved && (
               <span className="text-sm text-ctp-green">Saved successfully</span>
@@ -116,10 +92,6 @@ john@example.com | linkedin.com/in/johndoe
           </div>
         </div>
       </Card>
-
-      <p className="mt-4 text-xs text-ctp-overlay0">
-        Your resume is stored securely and used only to personalize your evaluations and CV generation.
-      </p>
     </div>
   );
 }
