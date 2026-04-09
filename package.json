@@ -9,13 +9,15 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@mendable/firecrawl-js": "^4.18.1",
     "better-auth": "^1.2.7",
     "better-sqlite3": "^12.8.0",
     "groq-sdk": "^0.9.1",
     "next": "14.2.29",
     "pg": "^8.13.3",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "undici": "^8.0.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

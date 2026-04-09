@@ -11,8 +11,10 @@ export function Nav() {
 
   const links = [
     { href: "/dashboard", label: "Dashboard" },
+    { href: "/search", label: "Search" },
     { href: "/evaluate", label: "Evaluate" },
     { href: "/cv-generator", label: "CV Generator" },
+    { href: "/profile", label: "Profile" },
   ];
 
   return (

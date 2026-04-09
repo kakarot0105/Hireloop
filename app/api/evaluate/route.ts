@@ -1,92 +1,41 @@
-import { NextRequest } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
-import Groq from "groq-sdk";
-import * as fs from "fs";
-import * as path from "path";
+import { NextRequest, NextResponse } from 'next/server'
+import FirecrawlApp from '@mendable/firecrawl-js'
+import Groq from 'groq-sdk'
 
-function loadModeFile(filename: string): string {
-  try {
-    const filePath = path.join(process.cwd(), "..", "modes", filename);
-    return fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return "";
-  }
-}
+export async function POST(req: NextRequest) {
+  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
+  const { jobUrl, jobDescription, userResume } = await req.json()
 
-export async function POST(request: NextRequest) {
-  const session = await auth.api.getSession({ headers: headers() });
-  if (!session?.user) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-    });
+  let jobText = jobDescription || ''
+
+  // Scrape job URL if provided
+  if (jobUrl && !jobDescription) {
+    const firecrawl = new FirecrawlApp({ apiKey: process.env.FIRECRAWL_API_KEY! })
+    const result = await firecrawl.scrape(jobUrl, { formats: ['markdown'] })
+    jobText = result.markdown || ''
   }
 
-  const { jobDescription, userProfile } = await request.json();
-
-  if (!jobDescription) {
-    return new Response(
-      JSON.stringify({ error: "Job description is required" }),
-      { status: 400 }
-    );
-  }
-
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    return new Response(
-      JSON.stringify({ error: "GROQ_API_KEY not configured" }),
-      { status: 500 }
-    );
-  }
-
-  const sharedPrompt = loadModeFile("_shared.md");
-  const ofertaPrompt = loadModeFile("oferta.md");
-  const systemPrompt = `${sharedPrompt}\n\n---\n\n${ofertaPrompt}`.trim();
-
-  let userMessage = `Evalua esta oferta:\n\n${jobDescription}`;
-  if (userProfile) {
-    userMessage += `\n\n---\n\nPerfil del candidato:\n${userProfile}`;
-  }
-
-  const client = new Groq({ apiKey });
-
-  const messages: Groq.Chat.ChatCompletionMessageParam[] = [];
-  if (systemPrompt) {
-    messages.push({ role: "system", content: systemPrompt });
-  }
-  messages.push({ role: "user", content: userMessage });
-
-  const stream = await client.chat.completions.create({
-    model: "llama-3.3-70b-versatile",
-    max_tokens: 4096,
-    messages,
-    stream: true,
-  });
-
-  const encoder = new TextEncoder();
-
-  const readableStream = new ReadableStream({
-    async start(controller) {
-      try {
-        for await (const chunk of stream) {
-          const content = chunk.choices[0]?.delta?.content || "";
-          if (content) {
-            controller.enqueue(encoder.encode(content));
-          }
-        }
-        controller.close();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Stream error";
-        controller.enqueue(encoder.encode(`\n\n[Error: ${message}]`));
-        controller.close();
+  const completion = await groq.chat.completions.create({
+    model: 'llama-3.3-70b-versatile',
+    messages: [
+      {
+        role: 'system',
+        content: `You are a career advisor. Analyze this job description against the candidate's resume.
+Return ONLY valid JSON with this structure:
+{"score":"A","summary":"one line summary","pros":["pro1","pro2","pro3"],"cons":["con1","con2","con3"],"salary":"estimated range","recommendation":"one line action"}`
+      },
+      {
+        role: 'user',
+        content: `JOB DESCRIPTION:\n${jobText}\n\nCANDIDATE RESUME:\n${userResume || 'No resume provided'}`
       }
-    },
-  });
+    ],
+    max_tokens: 1024,
+    temperature: 0.3
+  })
 
-  return new Response(readableStream, {
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Transfer-Encoding": "chunked",
-    },
-  });
+  const content = completion.choices[0].message.content || '{}'
+  const jsonMatch = content.match(/\{[\s\S]*\}/)
+  const evaluation = jsonMatch ? JSON.parse(jsonMatch[0]) : { score: 'C', summary: 'Unable to evaluate', pros: [], cons: [], salary: 'Unknown', recommendation: 'Review manually' }
+
+  return NextResponse.json(evaluation)
 }
