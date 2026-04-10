@@ -63,7 +63,6 @@ export default function CVGeneratorPage() {
       setResult(data.cv || "");
       setRemainingFree(data.remainingFreeCV ?? null);
       setIsFreeTier(data.freeTier || false);
-      }
 
       const reader = res.body?.getReader();
       const decoder = new TextDecoder();

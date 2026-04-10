@@ -247,7 +247,7 @@ function EvaluateForm() {
             </span>
           ) : (
             "Evaluate"
-          )
+          )}
         </Button>
 
         {result && (
