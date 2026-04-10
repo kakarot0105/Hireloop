@@ -90,7 +90,7 @@ jobs:
             ENVEOF
 
             # Install production dependencies
-            npm ci --omit=dev
+            npm install --omit=dev
 
             # Start or restart with PM2
             if pm2 describe hireloop > /dev/null 2>&1; then
