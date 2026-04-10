@@ -165,7 +165,7 @@ export function Nav() {
               </button>
             )}
 
-          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3">
             {isPending ? (
               <div className="w-20 h-9 bg-ctp-surface0 rounded-lg animate-pulse" />
             ) : session ? (
@@ -245,6 +245,8 @@ export function Nav() {
               </Link>
             )}
           </div>
+        </div>
+
         </div>
 
         {/* Mobile menu */}
