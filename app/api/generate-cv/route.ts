@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
-import { getUserAISettings } from "@/app/api/settings/route";
+import { getUserAISettings } from "@/lib/user-settings";
 import { getUserUsage, incrementCVCount, hasFreeCVRemaining, getRemainingFreeCV } from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
