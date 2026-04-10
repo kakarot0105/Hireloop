@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
-import { getUserAISettings, getUserApiKey } from "@/app/api/settings/route";
+import { getUserAISettings, getUserApiKey } from "@/lib/user-settings";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";

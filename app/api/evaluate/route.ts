@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import FirecrawlApp from "@mendable/firecrawl-js";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
-import { getUserAISettings, getUserApiKey } from "@/app/api/settings/route";
+import { getUserAISettings, getUserApiKey } from "@/lib/user-settings";
 import { getPool } from "@/lib/db";
 import { getUserUsage, incrementEvaluateCount, hasFreeEvaluationsRemaining, getRemainingFreeEvaluations } from "@/lib/usage";
 import Groq from "groq-sdk";

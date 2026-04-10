@@ -4,7 +4,7 @@ import { ApifyClient } from "apify-client";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPool } from "@/lib/db";
-import { getUserApiKey } from "@/app/api/settings/route";
+import { getUserApiKey } from "@/lib/user-settings";
 import { getUserUsage, incrementSearchCount, hasFreeSearchesRemaining, getRemainingFreeSearches } from "@/lib/usage";
 
 interface ScrapedJob {
