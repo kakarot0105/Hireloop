@@ -24,6 +24,20 @@ CREATE TABLE IF NOT EXISTS user_settings (
 
 CREATE INDEX IF NOT EXISTS idx_user_settings_user_id ON user_settings(user_id);
 
+-- User usage tracking (for freemium model)
+CREATE TABLE IF NOT EXISTS user_usage (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL UNIQUE,
+  search_count INTEGER DEFAULT 0,
+  cv_generate_count INTEGER DEFAULT 0,
+  evaluate_count INTEGER DEFAULT 0,
+  free_tier_used BOOLEAN DEFAULT false,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_usage_user_id ON user_usage(user_id);
+
 -- Scraped jobs table (for job search)
 CREATE TABLE IF NOT EXISTS scraped_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

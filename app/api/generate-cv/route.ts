@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getUserAISettings } from "@/app/api/settings/route";
+import { getUserUsage, incrementCVCount, hasFreeCVRemaining, getRemainingFreeCV } from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -24,8 +25,28 @@ export async function POST(req: NextRequest) {
   // Get user's AI settings
   const userSettings = await getUserAISettings(session.user.id);
   
+  // Check usage for free tier
+  const usage = await getUserUsage(session.user.id);
+  const hasUserProvidedKey = !!userSettings.apiKey;
+  const hasFreeRemaining = hasFreeCVRemaining(usage);
+  const remainingFree = getRemainingFreeCV(usage);
+
+  // If no user key and free tier exhausted, require API key
+  if (!hasUserProvidedKey && !hasFreeRemaining) {
+    return NextResponse.json(
+      { 
+        error: "Free CV generations exhausted", 
+        message: "You've used all 5 free CV generations. Please add your own API key in Settings to continue.",
+        freeCVUsed: usage.cv_generate_count,
+        freeCVTotal: 5,
+        requiresApiKey: true
+      },
+      { status: 403 }
+    );
+  }
+  
   // Use user's API key or fall back to server default
-  const useUserKey = !!userSettings.apiKey;
+  const useUserKey = hasUserProvidedKey;
 
   try {
     let result: string;
@@ -137,7 +158,17 @@ export async function POST(req: NextRequest) {
         break;
     }
 
-    return NextResponse.json({ cv: result, usedUserKey: useUserKey });
+    // Increment usage count if using free tier
+    if (!hasUserProvidedKey) {
+      await incrementCVCount(session.user.id);
+    }
+
+    return NextResponse.json({ 
+      cv: result, 
+      usedUserKey: useUserKey,
+      remainingFreeCV: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
+      freeTier: !hasUserProvidedKey
+    });
   } catch (error) {
     console.error("CV Generation error:", error);
     return NextResponse.json(

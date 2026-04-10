@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getUserAISettings, getUserApiKey } from "@/app/api/settings/route";
 import { getPool } from "@/lib/db";
+import { getUserUsage, incrementEvaluateCount, hasFreeEvaluationsRemaining, getRemainingFreeEvaluations } from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -21,6 +22,26 @@ export async function POST(req: NextRequest) {
   const userSettings = await getUserAISettings(session.user.id);
   const userFirecrawlKey = await getUserApiKey(session.user.id, "firecrawl");
   const firecrawlApiKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY;
+
+  // Check usage for free tier
+  const usage = await getUserUsage(session.user.id);
+  const hasUserProvidedKey = !!userSettings.apiKey;
+  const hasFreeRemaining = hasFreeEvaluationsRemaining(usage);
+  const remainingFree = getRemainingFreeEvaluations(usage);
+
+  // If no user key and free tier exhausted, require API key
+  if (!hasUserProvidedKey && !hasFreeRemaining) {
+    return NextResponse.json(
+      { 
+        error: "Free evaluations exhausted", 
+        message: "You've used all 5 free evaluations. Please add your own API key in Settings to continue.",
+        freeEvaluationsUsed: usage.evaluate_count,
+        freeEvaluationsTotal: 5,
+        requiresApiKey: true
+      },
+      { status: 403 }
+    );
+  }
 
   if (!firecrawlApiKey && jobUrl) {
     return NextResponse.json(
@@ -164,7 +185,17 @@ Return ONLY valid JSON with this structure:
       );
     }
 
-    return NextResponse.json(evaluation);
+    // Increment usage count if using free tier
+    if (!hasUserProvidedKey) {
+      await incrementEvaluateCount(session.user.id);
+    }
+
+    return NextResponse.json({
+      ...evaluation,
+      usedUserKey: hasUserProvidedKey,
+      remainingFreeEvaluations: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
+      freeTier: !hasUserProvidedKey
+    });
   } catch (error) {
     console.error("Evaluation error:", error);
     return NextResponse.json(
