@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { Button, Card, Textarea, Label, Input } from "@/components/ui";
+import { Button, Card, Textarea, Label, Input, Badge } from "@/components/ui";
 
 function EvaluateForm() {
   const { data: session, isPending } = useSession();
@@ -16,6 +17,10 @@ function EvaluateForm() {
   const [result, setResult] = useState("");
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const [requiresApiKey, setRequiresApiKey] = useState(false);
+  const [remainingFree, setRemainingFree] = useState<number | null>(null);
+  const [isFreeTier, setIsFreeTier] = useState(false);
   const resultRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -52,6 +57,8 @@ function EvaluateForm() {
     setLoading(true);
     setResult("");
     setSaved(false);
+    setError("");
+    setRequiresApiKey(false);
 
     try {
       const res = await fetch("/api/evaluate", {
@@ -64,12 +71,18 @@ function EvaluateForm() {
         }),
       });
 
+      const data = await res.json();
+
       if (!res.ok) {
-        const err = await res.json();
-        setResult(`Error: ${err.error || "Unknown error"}`);
+        setError(data.message || data.error || "Evaluation failed");
+        setRequiresApiKey(data.requiresApiKey || false);
+        setRemainingFree(data.remainingFreeEvaluations ?? null);
         setLoading(false);
         return;
       }
+
+      setRemainingFree(data.remainingFreeEvaluations ?? null);
+      setIsFreeTier(data.freeTier || false);
 
       const reader = res.body?.getReader();
       const decoder = new TextDecoder();
@@ -149,6 +162,16 @@ function EvaluateForm() {
         <p className="text-ctp-subtext0 mt-1">
           Paste a job URL or description to get an A-F evaluation
         </p>
+        {remainingFree !== null && remainingFree > 0 && (
+          <Badge color="green" className="mt-2">
+            {remainingFree} free evaluation{remainingFree !== 1 ? "s" : ""} remaining
+          </Badge>
+        )}
+        {isFreeTier && remainingFree === 0 && (
+          <Badge color="red" className="mt-2">
+            Free tier exhausted
+          </Badge>
+        )}
       </div>
 
       <div className="space-y-6">
@@ -190,6 +213,27 @@ function EvaluateForm() {
           />
         </div>
 
+        {/* Error Display */}
+        {error && (
+          <Card className="border-ctp-red">
+            <div className="flex items-start gap-3">
+              <span className="text-ctp-red text-xl">⚠️</span>
+              <div className="flex-1">
+                <p className="text-ctp-red font-medium">{error}</p>
+                {requiresApiKey && (
+                  <div className="mt-3">
+                    <Link href="/settings">
+                      <Button variant="secondary" size="sm">
+                        Go to Settings →
+                      </Button>
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </div>
+          </Card>
+        )}
+
         <Button
           onClick={handleEvaluate}
           disabled={loading || (!jobDescription.trim() && !jobUrl.trim())}
@@ -203,7 +247,7 @@ function EvaluateForm() {
             </span>
           ) : (
             "Evaluate"
-          )}
+          )
         </Button>
 
         {result && (

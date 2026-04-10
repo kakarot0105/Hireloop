@@ -3,7 +3,8 @@
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Button, Card, Label } from "@/components/ui";
+import Link from "next/link";
+import { Button, Card, Label, Badge } from "@/components/ui";
 
 interface ScrapedJob {
   title: string;
@@ -30,7 +31,11 @@ export default function SearchPage() {
   const [jobs, setJobs] = useState<ScrapedJob[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [errorDetails, setErrorDetails] = useState("");
+  const [requiresApiKey, setRequiresApiKey] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [remainingFree, setRemainingFree] = useState<number | null>(null);
+  const [isFreeTier, setIsFreeTier] = useState(false);
 
   // Scheduler modal
   const [showSchedule, setShowSchedule] = useState(false);
@@ -43,6 +48,8 @@ export default function SearchPage() {
     if (!role.trim()) return;
     setLoading(true);
     setError("");
+    setErrorDetails("");
+    setRequiresApiKey(false);
     setJobs([]);
     setSearched(false);
     setShowSchedule(false);
@@ -60,14 +67,19 @@ export default function SearchPage() {
         }),
       });
 
+      const data = await res.json();
+
       if (!res.ok) {
-        const err = await res.json();
-        setError(err.error || "Search failed");
+        setError(data.message || data.error || "Search failed");
+        setErrorDetails(data.details || "");
+        setRequiresApiKey(data.requiresApiKey || false);
+        setRemainingFree(data.remainingFreeSearches ?? null);
         return;
       }
 
-      const data = await res.json();
       setJobs(data.jobs || []);
+      setRemainingFree(data.remainingFreeSearches ?? null);
+      setIsFreeTier(data.freeTier || false);
       setSearched(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
@@ -110,6 +122,16 @@ export default function SearchPage() {
         <p className="text-ctp-subtext0 mt-1">
           Search LinkedIn &amp; Indeed for matching jobs
         </p>
+        {remainingFree !== null && remainingFree > 0 && (
+          <Badge color="green" className="mt-2">
+            {remainingFree} free search{remainingFree !== 1 ? "es" : ""} remaining
+          </Badge>
+        )}
+        {isFreeTier && remainingFree === 0 && (
+          <Badge color="red" className="mt-2">
+            Free tier exhausted
+          </Badge>
+        )}
       </div>
 
       {/* Search Form */}
@@ -182,10 +204,32 @@ export default function SearchPage() {
         </Button>
       </Card>
 
-      {error && <p className="text-ctp-red text-sm mb-4">{error}</p>}
+      {/* Error Display */}
+      {error && (
+        <Card className="mb-6 border-ctp-red">
+          <div className="flex items-start gap-3">
+            <span className="text-ctp-red text-xl">⚠️</span>
+            <div className="flex-1">
+              <p className="text-ctp-red font-medium">{error}</p>
+              {errorDetails && (
+                <p className="text-ctp-subtext0 text-sm mt-1">{errorDetails}</p>
+              )}
+              {requiresApiKey && (
+                <div className="mt-3">
+                  <Link href="/settings">
+                    <Button variant="secondary" size="sm">
+                      Go to Settings →
+                    </Button>
+                  </Link>
+                </div>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Results */}
-      {searched && jobs.length === 0 && (
+      {searched && jobs.length === 0 && !error && (
         <p className="text-ctp-subtext0 text-center py-12">
           No jobs found. Try different keywords or location.
         </p>

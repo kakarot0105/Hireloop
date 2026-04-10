@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
-import { Button, Card, Textarea, Label } from "@/components/ui";
+import { Button, Card, Textarea, Label, Badge } from "@/components/ui";
 
 export default function CVGeneratorPage() {
   const { data: session, isPending } = useSession();
@@ -12,6 +13,10 @@ export default function CVGeneratorPage() {
   const [cvContent, setCvContent] = useState("");
   const [result, setResult] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [requiresApiKey, setRequiresApiKey] = useState(false);
+  const [remainingFree, setRemainingFree] = useState<number | null>(null);
+  const [isFreeTier, setIsFreeTier] = useState(false);
   const resultRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -35,6 +40,8 @@ export default function CVGeneratorPage() {
 
     setLoading(true);
     setResult("");
+    setError("");
+    setRequiresApiKey(false);
 
     try {
       const res = await fetch("/api/generate-cv", {
@@ -43,11 +50,19 @@ export default function CVGeneratorPage() {
         body: JSON.stringify({ jobDescription, cvContent }),
       });
 
+      const data = await res.json();
+
       if (!res.ok) {
-        const err = await res.json();
-        setResult(`Error: ${err.error || "Unknown error"}`);
+        setError(data.message || data.error || "Failed to generate CV");
+        setRequiresApiKey(data.requiresApiKey || false);
+        setRemainingFree(data.remainingFreeCV ?? null);
         setLoading(false);
         return;
+      }
+
+      setResult(data.cv || "");
+      setRemainingFree(data.remainingFreeCV ?? null);
+      setIsFreeTier(data.freeTier || false);
       }
 
       const reader = res.body?.getReader();
@@ -89,6 +104,16 @@ export default function CVGeneratorPage() {
         <p className="text-ctp-subtext0 mt-1">
           Generate a tailored, ATS-optimized CV for any job description
         </p>
+        {remainingFree !== null && remainingFree > 0 && (
+          <Badge color="green" className="mt-2">
+            {remainingFree} free CV generation{remainingFree !== 1 ? "s" : ""} remaining
+          </Badge>
+        )}
+        {isFreeTier && remainingFree === 0 && (
+          <Badge color="red" className="mt-2">
+            Free tier exhausted
+          </Badge>
+        )}
       </div>
 
       <div className="space-y-6">
@@ -115,6 +140,27 @@ export default function CVGeneratorPage() {
             disabled={loading}
           />
         </div>
+
+        {/* Error Display */}
+        {error && (
+          <Card className="border-ctp-red">
+            <div className="flex items-start gap-3">
+              <span className="text-ctp-red text-xl">⚠️</span>
+              <div className="flex-1">
+                <p className="text-ctp-red font-medium">{error}</p>
+                {requiresApiKey && (
+                  <div className="mt-3">
+                    <Link href="/settings">
+                      <Button variant="secondary" size="sm">
+                        Go to Settings →
+                      </Button>
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </div>
+          </Card>
+        )}
 
         <Button
           onClick={handleGenerate}
