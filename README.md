@@ -17,6 +17,20 @@ Hireloop — Your AI-powered job search command center. Search jobs, evaluate of
 - **🤖 Auto-Tailoring** — Every saved job gets a custom resume
 - **⏰ Scheduled Searches** — Automated daily/weekly job searches
 - **🔐 Bring Your Own Keys** — Use your own AI provider API keys
+- **🎁 Free Tier** — 5 free searches, CVs, and evaluations to get started
+
+## Freemium Model
+
+**Free Tier (No API key required):**
+- 5 job searches
+- 5 CV generations
+- 5 job evaluations
+
+**After Free Tier:**
+Add your own API keys in Settings to continue:
+- Any AI provider (Groq, OpenAI, Anthropic, Kimi, etc.)
+- Any job scraper (Firecrawl, Apify)
+- Unlimited usage with your own keys
 
 ## Tech Stack
 
@@ -25,8 +39,8 @@ Hireloop — Your AI-powered job search command center. Search jobs, evaluate of
 - **Styling:** Tailwind CSS (Catppuccin Mocha theme)
 - **Auth:** Better Auth (email/password + OAuth)
 - **Database:** PostgreSQL (any provider: Supabase, Railway, Neon, local)
-- **AI Providers:** Groq, OpenAI, Anthropic, Kimi/Moonshot
-- **Job Scraping:** Firecrawl
+- **AI Providers:** Groq, OpenAI, Anthropic, Kimi/Moonshot (bring your own)
+- **Job Scraping:** Firecrawl, Apify
 
 ## Quick Start
 
