@@ -1,41 +1,175 @@
-import { NextRequest, NextResponse } from 'next/server'
-import FirecrawlApp from '@mendable/firecrawl-js'
-import Groq from 'groq-sdk'
+import { NextRequest, NextResponse } from "next/server";
+import FirecrawlApp from "@mendable/firecrawl-js";
+import { headers } from "next/headers";
+import { auth } from "@/lib/auth";
+import { getUserAISettings, getUserApiKey } from "@/app/api/settings/route";
+import { getPool } from "@/lib/db";
+import Groq from "groq-sdk";
+import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 
 export async function POST(req: NextRequest) {
-  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY })
-  const { jobUrl, jobDescription, userResume } = await req.json()
-
-  let jobText = jobDescription || ''
-
-  // Scrape job URL if provided
-  if (jobUrl && !jobDescription) {
-    const firecrawl = new FirecrawlApp({ apiKey: process.env.FIRECRAWL_API_KEY! })
-    const result = await firecrawl.scrape(jobUrl, { formats: ['markdown'] })
-    jobText = result.markdown || ''
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const completion = await groq.chat.completions.create({
-    model: 'llama-3.3-70b-versatile',
-    messages: [
-      {
-        role: 'system',
-        content: `You are a career advisor. Analyze this job description against the candidate's resume.
+  const { jobUrl, jobDescription, userResume, saveApplication } = await req.json();
+  const resumeText = userResume || "";
+
+  // Get user's API keys
+  const userSettings = await getUserAISettings(session.user.id);
+  const userFirecrawlKey = await getUserApiKey(session.user.id, "firecrawl");
+  const firecrawlApiKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY;
+
+  if (!firecrawlApiKey && jobUrl) {
+    return NextResponse.json(
+      { error: "Firecrawl API key not configured" },
+      { status: 400 }
+    );
+  }
+
+  let jobText = jobDescription || "";
+
+  // Scrape job URL if provided
+  if (jobUrl && !jobDescription && firecrawlApiKey) {
+    try {
+      const firecrawl = new FirecrawlApp({ apiKey: firecrawlApiKey });
+      const result = await firecrawl.scrape(jobUrl, { formats: ["markdown"] });
+      jobText = result.markdown || "";
+    } catch (e) {
+      console.error("Firecrawl error:", e);
+    }
+  }
+
+  if (!jobText) {
+    return NextResponse.json(
+      { error: "No job description available" },
+      { status: 400 }
+    );
+  }
+
+  // Get AI provider settings
+  const aiApiKey = userSettings.apiKey || process.env.GROQ_API_KEY;
+  if (!aiApiKey) {
+    return NextResponse.json(
+      { error: "AI API key not configured" },
+      { status: 400 }
+    );
+  }
+
+  try {
+    let evaluation: any;
+
+    const systemPrompt = `You are a career advisor. Analyze this job description against the candidate's resume.
+Score from A-F based on overall fit, skills match, experience level, and career alignment.
 Return ONLY valid JSON with this structure:
-{"score":"A","summary":"one line summary","pros":["pro1","pro2","pro3"],"cons":["con1","con2","con3"],"salary":"estimated range","recommendation":"one line action"}`
-      },
-      {
-        role: 'user',
-        content: `JOB DESCRIPTION:\n${jobText}\n\nCANDIDATE RESUME:\n${userResume || 'No resume provided'}`
+{
+  "score": "A|B|C|D|F",
+  "summary": "one line summary of fit",
+  "pros": ["pro1", "pro2", "pro3"],
+  "cons": ["con1", "con2"],
+  "salary": "estimated range or 'Unknown'",
+  "recommendation": "one line action recommendation"
+}`;
+
+    const userPrompt = `JOB DESCRIPTION:\n${jobText}\n\nCANDIDATE RESUME:\n${resumeText || "No resume provided"}`;
+
+    switch (userSettings.provider) {
+      case "openai": {
+        const openai = new OpenAI({ apiKey: aiApiKey });
+        const completion = await openai.chat.completions.create({
+          model: userSettings.model || "gpt-4o-mini",
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 1024,
+          temperature: 0.3,
+          response_format: { type: "json_object" },
+        });
+        const content = completion.choices[0].message.content || "{}";
+        evaluation = JSON.parse(content);
+        break;
       }
-    ],
-    max_tokens: 1024,
-    temperature: 0.3
-  })
 
-  const content = completion.choices[0].message.content || '{}'
-  const jsonMatch = content.match(/\{[\s\S]*\}/)
-  const evaluation = jsonMatch ? JSON.parse(jsonMatch[0]) : { score: 'C', summary: 'Unable to evaluate', pros: [], cons: [], salary: 'Unknown', recommendation: 'Review manually' }
+      case "anthropic": {
+        const anthropic = new Anthropic({ apiKey: aiApiKey });
+        const message = await anthropic.messages.create({
+          model: userSettings.model || "claude-3-5-sonnet-20241022",
+          max_tokens: 1024,
+          temperature: 0.3,
+          system: systemPrompt,
+          messages: [{ role: "user", content: userPrompt }],
+        });
+        const content = message.content[0].type === "text" ? message.content[0].text : "{}";
+        const jsonMatch = content.match(/\{[\s\S]*\}/);
+        evaluation = jsonMatch ? JSON.parse(jsonMatch[0]) : {};
+        break;
+      }
 
-  return NextResponse.json(evaluation)
+      default: // groq
+        const groq = new Groq({ apiKey: aiApiKey });
+        const completion = await groq.chat.completions.create({
+          model: userSettings.model || "llama-3.3-70b-versatile",
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 1024,
+          temperature: 0.3,
+        });
+        const content = completion.choices[0].message.content || "{}";
+        const jsonMatch = content.match(/\{[\s\S]*\}/);
+        evaluation = jsonMatch
+          ? JSON.parse(jsonMatch[0])
+          : {
+              score: "C",
+              summary: "Unable to evaluate",
+              pros: [],
+              cons: [],
+              salary: "Unknown",
+              recommendation: "Review manually",
+            };
+        break;
+    }
+
+    // Ensure evaluation has all required fields
+    evaluation = {
+      score: evaluation.score || "C",
+      summary: evaluation.summary || "Evaluation completed",
+      pros: evaluation.pros || [],
+      cons: evaluation.cons || [],
+      salary: evaluation.salary || "Unknown",
+      recommendation: evaluation.recommendation || "Review manually",
+    };
+
+    // Save to applications if requested
+    if (saveApplication) {
+      const pool = getPool();
+      await pool.query(
+        `INSERT INTO applications
+         (user_id, company, role, score, status, job_description, evaluation_report, cv_content)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          session.user.id,
+          evaluation.company || null,
+          evaluation.role || null,
+          evaluation.score,
+          "evaluated",
+          jobText,
+          JSON.stringify(evaluation, null, 2),
+          resumeText || null,
+        ]
+      );
+    }
+
+    return NextResponse.json(evaluation);
+  } catch (error) {
+    console.error("Evaluation error:", error);
+    return NextResponse.json(
+      { error: "Failed to evaluate job", details: error instanceof Error ? error.message : "Unknown error" },
+      { status: 500 }
+    );
+  }
 }

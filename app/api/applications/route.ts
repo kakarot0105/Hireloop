@@ -1,45 +1,48 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPool } from "@/lib/db";
 
 export async function GET() {
-  const session = await auth.api.getSession({ headers: headers() });
+  const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-    });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const pool = getPool();
-  const { rows } = await pool.query(
-    `SELECT * FROM applications WHERE user_id = $1 ORDER BY created_at DESC`,
-    [session.user.id]
-  );
+  
+  // Get both applications and scraped jobs
+  const [appsResult, jobsResult] = await Promise.all([
+    pool.query(
+      `SELECT * FROM applications WHERE user_id = $1 ORDER BY created_at DESC`,
+      [session.user.id]
+    ),
+    pool.query(
+      `SELECT 
+        id, title as role, company, location, salary, url, score, status,
+        created_at, updated_at, true as is_scraped,
+        CASE WHEN tailored_resume IS NOT NULL THEN true ELSE false END as has_tailored_resume
+       FROM scraped_jobs 
+       WHERE user_id = $1 
+       ORDER BY created_at DESC`,
+      [session.user.id]
+    ),
+  ]);
 
-  return new Response(JSON.stringify({ applications: rows }), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
+  return NextResponse.json({ 
+    applications: appsResult.rows,
+    scrapedJobs: jobsResult.rows,
   });
 }
 
 export async function POST(request: NextRequest) {
-  const session = await auth.api.getSession({ headers: headers() });
+  const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-    });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const body = await request.json();
   const pool = getPool();
-
-  // Upsert the user row so the foreign key is always satisfied
-  await pool.query(
-    `INSERT INTO users (id, email, name) VALUES ($1, $2, $3)
-     ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name`,
-    [session.user.id, session.user.email ?? null, session.user.name ?? null]
-  );
 
   const { rows } = await pool.query(
     `INSERT INTO applications
@@ -51,15 +54,12 @@ export async function POST(request: NextRequest) {
       body.company ?? null,
       body.role ?? null,
       body.score ?? null,
-      body.status ?? "Evaluada",
+      body.status ?? "evaluated",
       body.job_description ?? null,
       body.evaluation_report ?? null,
       body.cv_content ?? null,
     ]
   );
 
-  return new Response(JSON.stringify({ application: rows[0] }), {
-    status: 201,
-    headers: { "Content-Type": "application/json" },
-  });
+  return NextResponse.json({ application: rows[0] }, { status: 201 });
 }

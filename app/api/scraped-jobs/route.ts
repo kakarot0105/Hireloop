@@ -1,34 +1,47 @@
-import { NextResponse } from 'next/server'
-import { headers } from 'next/headers'
-import { auth } from '@/lib/auth'
-import { getPool } from '@/lib/db'
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { headers } from "next/headers";
+import { getPool } from "@/lib/db";
 
+// GET /api/scraped-jobs - Get all scraped jobs for user
 export async function GET() {
-  const session = await auth.api.getSession({ headers: headers() })
+  const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const pool = getPool()
+  const pool = getPool();
   const { rows } = await pool.query(
-    `SELECT
-       sj.*,
-       ta.tailored_resume,
-       ta.cover_letter,
-       ta.status AS tailor_status,
-       CASE WHEN ta.id IS NOT NULL THEN true ELSE false END AS has_tailored
+    `SELECT 
+      sj.*,
+      CASE WHEN sj.tailored_resume IS NOT NULL THEN true ELSE false END as has_tailored
      FROM scraped_jobs sj
-     LEFT JOIN tailored_applications ta ON ta.job_id = sj.id
      WHERE sj.user_id = $1
      ORDER BY sj.scraped_at DESC`,
     [session.user.id]
-  )
+  );
 
-  // Merge tailor_status into status field for display
-  const jobs = rows.map((r) => ({
-    ...r,
-    status: r.tailor_status || null,
-  }))
+  return NextResponse.json({ jobs: rows });
+}
 
-  return NextResponse.json({ jobs })
+// POST /api/scraped-jobs/[id]/applied - Mark job as applied
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { id } = await params;
+  const pool = getPool();
+
+  await pool.query(
+    `UPDATE scraped_jobs SET status = 'applied', updated_at = now()
+     WHERE id = $1 AND user_id = $2`,
+    [id, session.user.id]
+  );
+
+  return NextResponse.json({ success: true });
 }

@@ -62,12 +62,14 @@ export function Card({ children, className = "" }: CardProps) {
 interface BadgeProps {
   children: React.ReactNode;
   color?: "green" | "yellow" | "peach" | "red" | "blue" | "mauve" | "default";
+  size?: "sm" | "md";
   className?: string;
 }
 
 export function Badge({
   children,
   color = "default",
+  size = "md",
   className = "",
 }: BadgeProps) {
   const colors = {
@@ -81,9 +83,14 @@ export function Badge({
       "bg-ctp-surface1/50 text-ctp-subtext0 border-ctp-surface1",
   };
 
+  const sizes = {
+    sm: "px-1.5 py-0.5 text-[10px]",
+    md: "px-2.5 py-0.5 text-xs",
+  };
+
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${colors[color]} ${className}`}
+      className={`inline-flex items-center rounded-full font-medium border ${colors[color]} ${sizes[size]} ${className}`}
     >
       {children}
     </span>

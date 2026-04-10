@@ -5,31 +5,46 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, Card, Label } from "@/components/ui";
 
-const PROVIDERS = [
-  { value: "groq", label: "Groq (default)" },
+const AI_PROVIDERS = [
+  { value: "groq", label: "Groq (Free tier available)" },
   { value: "openai", label: "OpenAI" },
-  { value: "anthropic", label: "Anthropic" },
+  { value: "anthropic", label: "Anthropic (Claude)" },
   { value: "kimi", label: "Kimi / Moonshot" },
 ];
 
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
-  groq: ["llama-3.3-70b-versatile", "mixtral-8x7b-32768"],
+  groq: ["llama-3.3-70b-versatile", "mixtral-8x7b-32768", "gemma2-9b-it"],
   openai: ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo"],
-  anthropic: ["claude-haiku-4-5-20251001", "claude-sonnet-4-6", "claude-opus-4-6"],
-  kimi: ["moonshot-v1-8k", "moonshot-v1-32k"],
+  anthropic: ["claude-3-5-sonnet-20241022", "claude-3-opus-20240229", "claude-3-haiku-20240307"],
+  kimi: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
 };
 
 export default function SettingsPage() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
 
+  // AI Settings
   const [provider, setProvider] = useState("groq");
-  const [apiKey, setApiKey] = useState("");
+  const [aiApiKey, setAiApiKey] = useState("");
   const [model, setModel] = useState("");
+  const [hasAiKey, setHasAiKey] = useState(false);
+
+  // Firecrawl
+  const [firecrawlApiKey, setFirecrawlApiKey] = useState("");
+  const [hasFirecrawlKey, setHasFirecrawlKey] = useState(false);
+
+  // Anthropic (for evaluations)
+  const [anthropicApiKey, setAnthropicApiKey] = useState("");
+  const [hasAnthropicKey, setHasAnthropicKey] = useState(false);
+
+  // Notifications
   const [emailNotifs, setEmailNotifs] = useState(true);
+
+  // UI State
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
   const [fetching, setFetching] = useState(true);
+  const [activeTab, setActiveTab] = useState<"ai" | "scraping" | "notifications">("ai");
 
   useEffect(() => {
     if (!isPending && !session) router.push("/");
@@ -43,6 +58,9 @@ export default function SettingsPage() {
         if (data.settings) {
           setProvider(data.settings.ai_provider || "groq");
           setModel(data.settings.ai_model || "");
+          setHasAiKey(data.settings.has_ai_key);
+          setHasFirecrawlKey(data.settings.has_firecrawl_key);
+          setHasAnthropicKey(data.settings.has_anthropic_key);
           setEmailNotifs(data.settings.email_notifications ?? true);
         }
         setFetching(false);
@@ -64,18 +82,33 @@ export default function SettingsPage() {
     setLoading(true);
     setSaved(false);
     try {
-      await fetch("/api/settings", {
+      const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           aiProvider: provider,
-          aiApiKey: apiKey || undefined,
+          aiApiKey: aiApiKey || undefined,
           aiModel: model || undefined,
+          firecrawlApiKey: firecrawlApiKey || undefined,
+          anthropicApiKey: anthropicApiKey || undefined,
           emailNotifications: emailNotifs,
         }),
       });
-      setSaved(true);
-      setApiKey(""); // clear after save
+
+      if (res.ok) {
+        setSaved(true);
+        setAiApiKey("");
+        setFirecrawlApiKey("");
+        setAnthropicApiKey("");
+        // Refresh key status
+        const settingsRes = await fetch("/api/settings");
+        const data = await settingsRes.json();
+        if (data.settings) {
+          setHasAiKey(data.settings.has_ai_key);
+          setHasFirecrawlKey(data.settings.has_firecrawl_key);
+          setHasAnthropicKey(data.settings.has_anthropic_key);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -85,110 +118,247 @@ export default function SettingsPage() {
     "w-full mt-1 px-3 py-2 rounded-lg bg-ctp-surface0 border border-ctp-surface1 text-ctp-text placeholder:text-ctp-subtext0 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 disabled:opacity-50";
 
   return (
-    <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-ctp-subtext0 mt-1">Configure your AI provider and preferences</p>
+        <p className="text-ctp-subtext0 mt-1">
+          Configure your API keys and preferences
+        </p>
       </div>
 
-      <Card>
-        <h2 className="text-lg font-semibold mb-4">AI Provider</h2>
-        <div className="space-y-4">
-          <div>
-            <Label htmlFor="provider">Provider</Label>
-            <select
-              id="provider"
-              value={provider}
-              onChange={(e) => {
-                setProvider(e.target.value);
-                setModel("");
-              }}
-              className={inputClass}
-            >
-              {PROVIDERS.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Tabs */}
+      <div className="flex gap-1 mb-6 border-b border-ctp-surface1">
+        {[
+          { key: "ai", label: "AI Provider", icon: "🤖" },
+          { key: "scraping", label: "Job Scraping", icon: "🔍" },
+          { key: "notifications", label: "Notifications", icon: "🔔" },
+        ].map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setActiveTab(t.key as typeof activeTab)}
+            className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors -mb-px border-b-2 flex items-center gap-2 ${
+              activeTab === t.key
+                ? "border-ctp-mauve text-ctp-mauve"
+                : "border-transparent text-ctp-subtext0 hover:text-ctp-text"
+            }`}
+          >
+            <span>{t.icon}</span>
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-          <div>
-            <Label htmlFor="apiKey">
-              API Key{" "}
-              <span className="text-ctp-subtext0 font-normal">
-                (leave blank to keep existing)
-              </span>
-            </Label>
-            <input
-              id="apiKey"
-              type="password"
-              placeholder={
-                provider === "groq"
-                  ? "gsk_... (or leave blank to use server default)"
-                  : "Enter your API key"
-              }
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              className={inputClass}
-            />
-            <p className="text-xs text-ctp-subtext0 mt-1">
-              Stored encrypted with AES-256.
-            </p>
-          </div>
+      <Card className="!p-6">
+        {/* AI Provider Tab */}
+        {activeTab === "ai" && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-semibold mb-1">AI Provider</h2>
+              <p className="text-sm text-ctp-subtext0 mb-4">
+                Choose your AI provider for CV generation and job evaluation
+              </p>
+            </div>
 
-          <div>
-            <Label htmlFor="model">
-              Model{" "}
-              <span className="text-ctp-subtext0 font-normal">(optional)</span>
-            </Label>
-            <input
-              id="model"
-              type="text"
-              placeholder={MODEL_SUGGESTIONS[provider]?.[0] || "e.g. gpt-4o-mini"}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className={inputClass}
-            />
-            {MODEL_SUGGESTIONS[provider] && (
-              <div className="flex flex-wrap gap-1 mt-2">
-                {MODEL_SUGGESTIONS[provider].map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setModel(m)}
-                    className="text-xs px-2 py-0.5 rounded bg-ctp-surface1 text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0 transition-colors"
-                  >
-                    {m}
-                  </button>
+            <div>
+              <Label htmlFor="provider">Provider</Label>
+              <select
+                id="provider"
+                value={provider}
+                onChange={(e) => {
+                  setProvider(e.target.value);
+                  setModel("");
+                }}
+                className={inputClass}
+              >
+                {AI_PROVIDERS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
                 ))}
-              </div>
-            )}
+              </select>
+            </div>
+
+            <div>
+              <Label htmlFor="aiApiKey">
+                API Key
+                {hasAiKey && (
+                  <span className="ml-2 text-xs text-ctp-green">
+                    ✓ Saved
+                  </span>
+                )}
+              </Label>
+              <input
+                id="aiApiKey"
+                type="password"
+                placeholder={
+                  hasAiKey
+                    ? "•••••••••••••••• (enter to change)"
+                    : `Enter your ${provider} API key`
+                }
+                value={aiApiKey}
+                onChange={(e) => setAiApiKey(e.target.value)}
+                className={inputClass}
+              />
+              <p className="text-xs text-ctp-subtext0 mt-1">
+                Your API key is encrypted and stored securely. We recommend using your own key for unlimited usage.
+              </p>
+            </div>
+
+            <div>
+              <Label htmlFor="model">
+                Model{" "}
+                <span className="text-ctp-subtext0 font-normal">(optional)</span>
+              </Label>
+              <input
+                id="model"
+                type="text"
+                placeholder={MODEL_SUGGESTIONS[provider]?.[0] || "e.g. gpt-4o-mini"}
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className={inputClass}
+              />
+              {MODEL_SUGGESTIONS[provider] && (
+                <div className="flex flex-wrap gap-1 mt-2">
+                  {MODEL_SUGGESTIONS[provider].map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => setModel(m)}
+                      className="text-xs px-2 py-0.5 rounded bg-ctp-surface1 text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0 transition-colors"
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
-        <hr className="border-ctp-surface1 my-6" />
+        {/* Scraping Tab */}
+        {activeTab === "scraping" && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-semibold mb-1">Job Scraping</h2>
+              <p className="text-sm text-ctp-subtext0 mb-4">
+                Configure Firecrawl for searching jobs on LinkedIn and Indeed
+              </p>
+            </div>
 
-        <h2 className="text-lg font-semibold mb-4">Notifications</h2>
-        <label className="flex items-center gap-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={emailNotifs}
-            onChange={(e) => setEmailNotifs(e.target.checked)}
-            className="w-4 h-4 accent-ctp-mauve"
-          />
-          <span className="text-sm text-ctp-text">
-            Email me when scheduled searches find new jobs
-          </span>
-        </label>
+            <div>
+              <Label htmlFor="firecrawlKey">
+                Firecrawl API Key
+                {hasFirecrawlKey && (
+                  <span className="ml-2 text-xs text-ctp-green">✓ Saved</span>
+                )}
+              </Label>
+              <input
+                id="firecrawlKey"
+                type="password"
+                placeholder={
+                  hasFirecrawlKey
+                    ? "•••••••••••••••• (enter to change)"
+                    : "fc_... (or leave blank to use server default)"
+                }
+                value={firecrawlApiKey}
+                onChange={(e) => setFirecrawlApiKey(e.target.value)}
+                className={inputClass}
+              />
+              <p className="text-xs text-ctp-subtext0 mt-1">
+                Get your API key from{" "}
+                <a
+                  href="https://firecrawl.dev"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-ctp-mauve hover:underline"
+                >
+                  firecrawl.dev
+                </a>
+                . Free tier includes 500 credits/month.
+              </p>
+            </div>
 
-        <div className="flex items-center gap-3 mt-6">
+            <div className="pt-4 border-t border-ctp-surface1">
+              <Label htmlFor="anthropicKey">
+                Anthropic API Key (Optional)
+                {hasAnthropicKey && (
+                  <span className="ml-2 text-xs text-ctp-green">✓ Saved</span>
+                )}
+              </Label>
+              <input
+                id="anthropicKey"
+                type="password"
+                placeholder={
+                  hasAnthropicKey
+                    ? "•••••••••••••••• (enter to change)"
+                    : "sk-ant-... (for job evaluations)"
+                }
+                value={anthropicApiKey}
+                onChange={(e) => setAnthropicApiKey(e.target.value)}
+                className={inputClass}
+              />
+              <p className="text-xs text-ctp-subtext0 mt-1">
+                Optional. Used for advanced job offer evaluations. Claude provides excellent analysis of job fit.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Notifications Tab */}
+        {activeTab === "notifications" && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-lg font-semibold mb-1">Notifications</h2>
+              <p className="text-sm text-ctp-subtext0 mb-4">
+                Choose when you want to be notified
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={emailNotifs}
+                onChange={(e) => setEmailNotifs(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-ctp-mauve"
+              />
+              <div>
+                <span className="text-sm text-ctp-text font-medium">
+                  New jobs found
+                </span>
+                <p className="text-xs text-ctp-subtext0 mt-0.5">
+                  Email me when scheduled searches find new matching jobs
+                </p>
+              </div>
+            </label>
+          </div>
+        )}
+
+        <div className="flex items-center gap-3 mt-8 pt-6 border-t border-ctp-surface1">
           <Button onClick={handleSave} disabled={loading}>
             {loading ? "Saving..." : "Save Settings"}
           </Button>
           {saved && (
-            <span className="text-sm text-ctp-green">Saved successfully</span>
+            <span className="text-sm text-ctp-green">✓ Saved successfully</span>
           )}
         </div>
+      </Card>
+
+      {/* Help Card */}
+      <Card className="mt-6 !p-6">
+        <h3 className="font-semibold mb-2">💡 Tips</h3>
+        <ul className="text-sm text-ctp-subtext0 space-y-2 list-disc list-inside">
+          <li>
+            <strong className="text-ctp-text">Groq</strong> offers a generous free tier with fast inference
+          </li>
+          <li>
+            <strong className="text-ctp-text">Firecrawl</strong> free tier (500 credits) is enough for ~50 job searches/month
+          </li>
+          <li>
+            You can use the app without adding any keys — we&apos;ll use server defaults (if configured)
+          </li>
+          <li>
+            Your API keys are encrypted with AES-256 before storage
+          </li>
+        </ul>
       </Card>
     </div>
   );

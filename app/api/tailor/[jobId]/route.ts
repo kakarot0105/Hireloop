@@ -1,102 +1,148 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { getPool } from '@/lib/db'
-import { generateText } from '@/lib/ai'
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { headers } from "next/headers";
+import { getPool } from "@/lib/db";
+import { getUserAISettings, getUserApiKey } from "@/app/api/settings/route";
+import Groq from "groq-sdk";
+import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 
+// POST /api/tailor/[jobId] - Generate tailored resume for a scraped job
 export async function POST(
   req: NextRequest,
-  { params }: { params: { jobId: string } }
+  { params }: { params: Promise<{ jobId: string }> }
 ) {
-  const pool = getPool()
-  const { jobId } = params
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { jobId } = await params;
+  const pool = getPool();
 
   // Get job details
   const { rows: jobRows } = await pool.query(
-    'SELECT * FROM scraped_jobs WHERE id = $1',
-    [jobId]
-  )
-  if (!jobRows[0]) {
-    return NextResponse.json({ error: 'Job not found' }, { status: 404 })
-  }
-  const job = jobRows[0]
+    `SELECT sj.*, u.cv_content 
+     FROM scraped_jobs sj
+     LEFT JOIN applications u ON u.user_id = sj.user_id
+     WHERE sj.id = $1 AND sj.user_id = $2`,
+    [jobId, session.user.id]
+  );
 
-  // Get user's resume
-  const { rows: profileRows } = await pool.query(
-    'SELECT resume_text FROM profiles WHERE user_id = $1',
-    [job.user_id]
-  )
-  const resumeText = profileRows[0]?.resume_text
-  if (!resumeText) {
-    // No resume — mark pending and skip
-    return NextResponse.json({ skipped: 'no resume' })
+  if (jobRows.length === 0) {
+    return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
 
-  // Check if tailored_application already exists
-  const { rows: existing } = await pool.query(
-    'SELECT id FROM tailored_applications WHERE job_id = $1',
-    [jobId]
-  )
-  if (existing[0]) {
-    return NextResponse.json({ skipped: 'already exists' })
+  const job = jobRows[0];
+
+  // If no CV content, can't tailor
+  if (!job.cv_content) {
+    return NextResponse.json({ error: "No CV content available" }, { status: 400 });
   }
+
+  // Get user's AI settings
+  const userSettings = await getUserAISettings(session.user.id);
 
   try {
-    const jobDesc = [
-      job.title,
-      job.company,
-      job.location,
-      job.description,
-    ]
-      .filter(Boolean)
-      .join('\n')
+    let tailoredResume: string;
+    let coverLetter: string;
 
-    const prompt = `You are a professional resume writer. Given the job description and the candidate's resume, create:
-1. A tailored resume (in markdown) optimized for this specific role
-2. A compelling cover letter
+    const systemPrompt = `You are an expert resume writer. Create a tailored resume and cover letter for this specific job.
+Rules:
+- Mirror keywords from the job description for ATS optimization
+- Highlight only relevant experience
+- Keep all information truthful
+- Format resume as clean markdown with: Summary, Experience, Skills, Education
+- Write a compelling cover letter (3-4 paragraphs) explaining why the candidate is a great fit`;
 
-Job Description:
-${jobDesc}
+    const userPrompt = `JOB TITLE: ${job.title}
+COMPANY: ${job.company}
+JOB DESCRIPTION: ${job.description || "Not provided"}
 
-Candidate's Resume:
-${resumeText}
+CANDIDATE CV:
+${job.cv_content}`;
 
-Respond with exactly this format:
----RESUME---
-[tailored resume in markdown]
----COVER_LETTER---
-[cover letter]`
+    switch (userSettings.provider) {
+      case "openai": {
+        const openai = new OpenAI({
+          apiKey: userSettings.apiKey || process.env.OPENAI_API_KEY || "",
+        });
+        const completion = await openai.chat.completions.create({
+          model: userSettings.model || "gpt-4o-mini",
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 4096,
+          temperature: 0.4,
+        });
+        const content = completion.choices[0].message.content || "";
+        tailoredResume = content;
+        coverLetter = "";
+        break;
+      }
 
-    const response = await generateText(job.user_id, prompt)
+      case "anthropic": {
+        const anthropic = new Anthropic({
+          apiKey: userSettings.apiKey || process.env.ANTHROPIC_API_KEY || "",
+        });
+        const message = await anthropic.messages.create({
+          model: userSettings.model || "claude-3-5-sonnet-20241022",
+          max_tokens: 4096,
+          temperature: 0.4,
+          system: systemPrompt,
+          messages: [{ role: "user", content: userPrompt }],
+        });
+        const content = message.content[0].type === "text" ? message.content[0].text : "";
+        tailoredResume = content;
+        coverLetter = "";
+        break;
+      }
 
-    const resumeMatch = response.match(/---RESUME---([\s\S]*?)---COVER_LETTER---/)
-    const coverMatch = response.match(/---COVER_LETTER---([\s\S]*)$/)
+      default: // groq
+        const groq = new Groq({
+          apiKey: userSettings.apiKey || process.env.GROQ_API_KEY || "",
+        });
+        const completion = await groq.chat.completions.create({
+          model: userSettings.model || "llama-3.3-70b-versatile",
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: 4096,
+          temperature: 0.4,
+        });
+        const content = completion.choices[0].message.content || "";
+        tailoredResume = content;
+        coverLetter = "";
+        break;
+    }
 
-    const tailoredResume = resumeMatch ? resumeMatch[1].trim() : response
-    const coverLetter = coverMatch ? coverMatch[1].trim() : ''
-
-    // Score the match
-    const scorePrompt = `Rate this candidate's resume fit for the job on a scale A-F (A=excellent, F=very poor match). Respond with only a single letter grade.
-
-Job: ${jobDesc.slice(0, 500)}
-Resume: ${resumeText.slice(0, 500)}`
-
-    const score = (await generateText(job.user_id, scorePrompt)).trim().charAt(0).toUpperCase()
-    const validScore = ['A', 'B', 'C', 'D', 'F'].includes(score) ? score : 'C'
-
-    // Save tailored application
+    // Save tailored content
     await pool.query(
-      `INSERT INTO tailored_applications (user_id, job_id, tailored_resume, cover_letter, status)
-       VALUES ($1,$2,$3,$4,'ready')`,
-      [job.user_id, jobId, tailoredResume, coverLetter]
-    )
+      `UPDATE scraped_jobs 
+       SET tailored_resume = $1, cover_letter = $2, status = 'tailored', updated_at = now()
+       WHERE id = $3`,
+      [tailoredResume, coverLetter, jobId]
+    );
 
-    // Update job score
+    // Create notification
     await pool.query(
-      'UPDATE scraped_jobs SET score = $1 WHERE id = $2',
-      [validScore, jobId]
-    )
+      `INSERT INTO notifications (user_id, message, link)
+       VALUES ($1, $2, $3)`,
+      [
+        session.user.id,
+        `Tailored resume ready for ${job.title} at ${job.company}`,
+        `/applications`,
+      ]
+    );
 
-    return NextResponse.json({ success: true, score: validScore })
-  } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 })
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("Tailoring error:", error);
+    return NextResponse.json(
+      { error: "Failed to tailor resume" },
+      { status: 500 }
+    );
   }
 }

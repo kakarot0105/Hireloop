@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const PUBLIC_ROUTES = ["/login", "/register", "/search"];
+const PUBLIC_ROUTES = ["/", "/login", "/register"];
 const PUBLIC_PREFIXES = ["/api/auth", "/_next", "/favicon"];
 
 export async function middleware(request: NextRequest) {

@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Pool } from 'pg'
+import { auth } from '@/lib/auth'
+import { headers } from 'next/headers'
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 
 export async function GET(req: NextRequest) {
-  const userId = req.headers.get('x-user-id') || 'anonymous'
-  const { rows } = await pool.query('SELECT resume_text FROM profiles WHERE user_id = $1', [userId])
-  return NextResponse.json({ resume: rows[0]?.resume_text || '' })
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const userId = session.user.id;
+  const { rows } = await pool.query('SELECT resume_text FROM profiles WHERE user_id = $1', [userId]);
+  return NextResponse.json({ resume: rows[0]?.resume_text || '' });
 }
 
 export async function POST(req: NextRequest) {
