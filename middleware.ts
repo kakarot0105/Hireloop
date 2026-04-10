@@ -22,7 +22,9 @@ export async function middleware(request: NextRequest) {
   // For protected routes, check session cookie
   const sessionToken =
     request.cookies.get("better-auth.session_token")?.value ||
-    request.cookies.get("__Secure-better-auth.session_token")?.value;
+    request.cookies.get("__Secure-better-auth.session_token")?.value ||
+    request.cookies.get("session_token")?.value ||
+    request.cookies.get("__session")?.value;
 
   if (!sessionToken) {
     return NextResponse.redirect(new URL("/login", request.url));
