@@ -33,6 +33,10 @@ export default function SettingsPage() {
   const [firecrawlApiKey, setFirecrawlApiKey] = useState("");
   const [hasFirecrawlKey, setHasFirecrawlKey] = useState(false);
 
+  // Apify
+  const [apifyApiKey, setApifyApiKey] = useState("");
+  const [hasApifyKey, setHasApifyKey] = useState(false);
+
   // Anthropic (for evaluations)
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
   const [hasAnthropicKey, setHasAnthropicKey] = useState(false);
@@ -60,6 +64,7 @@ export default function SettingsPage() {
           setModel(data.settings.ai_model || "");
           setHasAiKey(data.settings.has_ai_key);
           setHasFirecrawlKey(data.settings.has_firecrawl_key);
+          setHasApifyKey(data.settings.has_apify_key);
           setHasAnthropicKey(data.settings.has_anthropic_key);
           setEmailNotifs(data.settings.email_notifications ?? true);
         }
@@ -90,6 +95,7 @@ export default function SettingsPage() {
           aiApiKey: aiApiKey || undefined,
           aiModel: model || undefined,
           firecrawlApiKey: firecrawlApiKey || undefined,
+          apifyApiKey: apifyApiKey || undefined,
           anthropicApiKey: anthropicApiKey || undefined,
           emailNotifications: emailNotifs,
         }),
@@ -99,6 +105,7 @@ export default function SettingsPage() {
         setSaved(true);
         setAiApiKey("");
         setFirecrawlApiKey("");
+        setApifyApiKey("");
         setAnthropicApiKey("");
         // Refresh key status
         const settingsRes = await fetch("/api/settings");
@@ -106,6 +113,7 @@ export default function SettingsPage() {
         if (data.settings) {
           setHasAiKey(data.settings.has_ai_key);
           setHasFirecrawlKey(data.settings.has_firecrawl_key);
+          setHasApifyKey(data.settings.has_apify_key);
           setHasAnthropicKey(data.settings.has_anthropic_key);
         }
       }
@@ -240,10 +248,11 @@ export default function SettingsPage() {
             <div>
               <h2 className="text-lg font-semibold mb-1">Job Scraping</h2>
               <p className="text-sm text-ctp-subtext0 mb-4">
-                Configure Firecrawl for searching jobs on LinkedIn and Indeed
+                Choose your preferred job scraper. We support both Firecrawl and Apify.
               </p>
             </div>
 
+            {/* Firecrawl */}
             <div>
               <Label htmlFor="firecrawlKey">
                 Firecrawl API Key
@@ -264,16 +273,57 @@ export default function SettingsPage() {
                 className={inputClass}
               />
               <p className="text-xs text-ctp-subtext0 mt-1">
-                Get your API key from{" "}
+                Scrapes LinkedIn & Indeed via markdown parsing. Get your key from{" "}
                 <a
                   href="https://firecrawl.dev"
-                  target="_blank"
+                  target="blank"
                   rel="noopener noreferrer"
                   className="text-ctp-mauve hover:underline"
                 >
                   firecrawl.dev
                 </a>
-                . Free tier includes 500 credits/month.
+                . Free tier: 500 credits/month.
+              </p>
+            </div>
+
+            {/* OR Divider */}
+            <div className="flex items-center gap-4">
+              <div className="flex-1 h-px bg-ctp-surface1"></div>
+              <span className="text-sm text-ctp-subtext0">OR</span>
+              <div className="flex-1 h-px bg-ctp-surface1"></div>
+            </div>
+
+            {/* Apify */}
+            <div>
+              <Label htmlFor="apifyKey">
+                Apify API Key
+                {hasApifyKey && (
+                  <span className="ml-2 text-xs text-ctp-green">✓ Saved</span>
+                )}
+              </Label>
+              <input
+                id="apifyKey"
+                type="password"
+                placeholder={
+                  hasApifyKey
+                    ? "•••••••••••••••• (enter to change)"
+                    : "apify_api_... (or leave blank to use server default)"
+                }
+                value={apifyApiKey}
+                onChange={(e) => setApifyApiKey(e.target.value)}
+                className={inputClass}
+              />
+              <p className="text-xs text-ctp-subtext0 mt-1">
+                Uses LinkedIn Jobs Scraper actor. Get your key from{" "}
+                <a
+                  href="https://console.apify.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-ctp-mauve hover:underline"
+                >
+                  console.apify.com
+                </a>
+                . Free tier: $5 credits/month.
               </p>
             </div>
 
@@ -351,6 +401,9 @@ export default function SettingsPage() {
           </li>
           <li>
             <strong className="text-ctp-text">Firecrawl</strong> free tier (500 credits) is enough for ~50 job searches/month
+          </li>
+          <li>
+            <strong className="text-ctp-text">Apify</strong> provides more reliable LinkedIn scraping with structured data
           </li>
           <li>
             You can use the app without adding any keys — we&apos;ll use server defaults (if configured)

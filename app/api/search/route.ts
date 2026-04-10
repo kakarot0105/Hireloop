@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import FirecrawlApp from "@mendable/firecrawl-js";
+import { ApifyClient } from "apify-client";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPool } from "@/lib/db";
@@ -71,38 +72,21 @@ function parseIndeedJobsFromMarkdown(markdown: string, defaultLocation: string):
   return jobs;
 }
 
-export async function POST(req: NextRequest) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const { role, salaryMin, jobType, location } = await req.json();
-  if (!role?.trim()) {
-    return NextResponse.json({ error: "Role is required" }, { status: 400 });
-  }
-
-  // Get user's Firecrawl API key or use server default
-  const userFirecrawlKey = await getUserApiKey(session.user.id, "firecrawl");
-  const firecrawlApiKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY;
-
-  if (!firecrawlApiKey) {
-    return NextResponse.json(
-      { error: "Firecrawl API key not configured. Please add your API key in Settings." },
-      { status: 400 }
-    );
-  }
-
-  const firecrawl = new FirecrawlApp({ apiKey: firecrawlApiKey });
-  const loc = location?.trim() || "";
+// Scrape using Firecrawl
+async function scrapeWithFirecrawl(
+  apiKey: string,
+  role: string,
+  location: string
+): Promise<ScrapedJob[]> {
+  const firecrawl = new FirecrawlApp({ apiKey });
   const allJobs: ScrapedJob[] = [];
 
   // Scrape LinkedIn
   try {
-    const linkedinUrl = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(loc)}`;
+    const linkedinUrl = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(location)}`;
     const result = await firecrawl.scrape(linkedinUrl, { formats: ["markdown"] });
     const md = result.markdown || "";
-    const parsed = parseJobsFromMarkdown(md, loc);
+    const parsed = parseJobsFromMarkdown(md, location);
     allJobs.push(...parsed);
   } catch (e) {
     console.error("LinkedIn scrape failed:", e);
@@ -110,13 +94,105 @@ export async function POST(req: NextRequest) {
 
   // Scrape Indeed
   try {
-    const indeedUrl = `https://www.indeed.com/jobs?q=${encodeURIComponent(role)}&l=${encodeURIComponent(loc)}`;
+    const indeedUrl = `https://www.indeed.com/jobs?q=${encodeURIComponent(role)}&l=${encodeURIComponent(location)}`;
     const result = await firecrawl.scrape(indeedUrl, { formats: ["markdown"] });
     const md = result.markdown || "";
-    const parsed = parseIndeedJobsFromMarkdown(md, loc);
+    const parsed = parseIndeedJobsFromMarkdown(md, location);
     allJobs.push(...parsed);
   } catch (e) {
     console.error("Indeed scrape failed:", e);
+  }
+
+  return allJobs;
+}
+
+// Scrape using Apify (LinkedIn Jobs Scraper)
+async function scrapeWithApify(
+  apiKey: string,
+  role: string,
+  location: string
+): Promise<ScrapedJob[]> {
+  const client = new ApifyClient({ token: apiKey });
+  const allJobs: ScrapedJob[] = [];
+
+  // LinkedIn Jobs Scraper actor
+  const actorId = "hudolkGwRSdEYjE5b";
+  
+  try {
+    const run = await client.actor(actorId).call({
+      position: role,
+      location: location || "United States",
+      maxItems: 25,
+      parseCompanyDetails: false,
+    });
+
+    const { items } = await client.dataset(run.defaultDatasetId).listItems();
+
+    for (const item of items) {
+      if (item.title && item.url) {
+        allJobs.push({
+          title: item.title as string,
+          company: (item.companyName as string) || "",
+          location: (item.location as string) || location,
+          salary: (item.salary as string) || "",
+          url: item.url as string,
+          description: (item.descriptionText as string) || "",
+          job_type: (item.jobType as string) || "",
+        });
+      }
+    }
+  } catch (e) {
+    console.error("Apify scrape failed:", e);
+  }
+
+  return allJobs;
+}
+
+export async function POST(req: NextRequest) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { role, salaryMin, jobType, location, scraper = "firecrawl" } = await req.json();
+  if (!role?.trim()) {
+    return NextResponse.json({ error: "Role is required" }, { status: 400 });
+  }
+
+  const loc = location?.trim() || "";
+  let allJobs: ScrapedJob[] = [];
+  let usedUserKey = false;
+
+  // Try Apify first if selected or if user has Apify key
+  if (scraper === "apify") {
+    const userApifyKey = await getUserApiKey(session.user.id, "apify");
+    const apifyApiKey = userApifyKey || process.env.APIFY_API_KEY;
+
+    if (!apifyApiKey) {
+      return NextResponse.json(
+        { error: "Apify API key not configured. Please add your API key in Settings or use Firecrawl." },
+        { status: 400 }
+      );
+    }
+
+    allJobs = await scrapeWithApify(apifyApiKey, role, loc);
+    usedUserKey = !!userApifyKey;
+  }
+
+  // Fall back to Firecrawl if Apify not selected or failed
+  if (allJobs.length === 0 && scraper !== "apify") {
+    const userFirecrawlKey = await getUserApiKey(session.user.id, "firecrawl");
+    const firecrawlApiKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY;
+
+    if (!firecrawlApiKey) {
+      return NextResponse.json(
+        { error: "Firecrawl API key not configured. Please add your API key in Settings or use Apify." },
+        { status: 400 }
+      );
+    }
+
+    allJobs = await scrapeWithFirecrawl(firecrawlApiKey, role, loc);
+    usedUserKey = !!userFirecrawlKey;
   }
 
   // Deduplicate by URL
@@ -163,5 +239,5 @@ export async function POST(req: NextRequest) {
     fetch(`${baseUrl}/api/tailor/${jobId}`, { method: "POST" }).catch(() => {});
   }
 
-  return NextResponse.json({ jobs, usedUserKey: !!userFirecrawlKey });
+  return NextResponse.json({ jobs, usedUserKey, scraper: scraper === "apify" ? "apify" : "firecrawl" });
 }

@@ -131,7 +131,8 @@ Users can bring their own API keys:
 | Provider | Use Case | Free Tier |
 |----------|----------|-----------|
 | **Groq** | CV generation, job evaluation | ✅ 14k tokens/min |
-| **Firecrawl** | Job scraping | ✅ 500 credits/month |
+| **Firecrawl** | Job scraping (LinkedIn & Indeed) | ✅ 500 credits/month |
+| **Apify** | Job scraping (LinkedIn Jobs Scraper) | ✅ $5 credits/month |
 | **Anthropic** | Advanced evaluations | ❌ Pay per use |
 | **OpenAI** | Alternative to Groq | ❌ Pay per use |
 | **Kimi** | Alternative (Moonshot) | ❌ Pay per use |

@@ -8,8 +8,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
   ai_model TEXT,
   ai_api_key_encrypted TEXT, -- AES-256 encrypted
   
-  -- Firecrawl for job scraping
+  -- Job Scraping (choose one: Firecrawl OR Apify)
   firecrawl_api_key_encrypted TEXT,
+  apify_api_key_encrypted TEXT,
   
   -- Anthropic for evaluations
   anthropic_api_key_encrypted TEXT,

@@ -19,6 +19,7 @@ export async function GET() {
     `SELECT ai_provider, ai_model, email_notifications, 
             CASE WHEN ai_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_ai_key,
             CASE WHEN firecrawl_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_firecrawl_key,
+            CASE WHEN apify_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_apify_key,
             CASE WHEN anthropic_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_anthropic_key
      FROM user_settings WHERE user_id = $1`,
     [session.user.id]
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
     aiModel,
     aiApiKey,
     firecrawlApiKey,
+    apifyApiKey,
     anthropicApiKey,
     emailNotifications,
   } = body;
@@ -70,6 +72,10 @@ export async function POST(req: NextRequest) {
   if (firecrawlApiKey) {
     updates.push(`firecrawl_api_key_encrypted = $${paramIndex++}`);
     values.push(encrypt(firecrawlApiKey));
+  }
+  if (apifyApiKey) {
+    updates.push(`apify_api_key_encrypted = $${paramIndex++}`);
+    values.push(encrypt(apifyApiKey));
   }
   if (anthropicApiKey) {
     updates.push(`anthropic_api_key_encrypted = $${paramIndex++}`);
@@ -102,9 +108,15 @@ export async function POST(req: NextRequest) {
 }
 
 // Helper to get user's API key
-export async function getUserApiKey(userId: string, keyType: "ai" | "firecrawl" | "anthropic"): Promise<string | null> {
+export async function getUserApiKey(userId: string, keyType: "ai" | "firecrawl" | "apify" | "anthropic"): Promise<string | null> {
   const pool = getPool();
-  const column = keyType === "ai" ? "ai_api_key_encrypted" : keyType === "firecrawl" ? "firecrawl_api_key_encrypted" : "anthropic_api_key_encrypted";
+  const column = keyType === "ai" 
+    ? "ai_api_key_encrypted" 
+    : keyType === "firecrawl" 
+    ? "firecrawl_api_key_encrypted" 
+    : keyType === "apify"
+    ? "apify_api_key_encrypted"
+    : "anthropic_api_key_encrypted";
   
   const { rows } = await pool.query(
     `SELECT ${column} FROM user_settings WHERE user_id = $1`,
