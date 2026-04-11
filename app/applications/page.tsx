@@ -256,8 +256,8 @@ export default function ApplicationsPage() {
           {filtered.map((job) => {
             const badge = getStatusBadge(job.status, job.has_tailored);
             return (
-              <Card key={job.id} className="!p-4">
-                <div className="flex items-start justify-between gap-4">
+              <Card key={job.id} className="!p-4 bg-ctp-surface0/30 hover:bg-ctp-surface0/50 transition-colors">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-semibold text-ctp-text">
@@ -296,14 +296,15 @@ export default function ApplicationsPage() {
                       </p>
                     )}
                   </div>
-                  <div className="flex gap-2 shrink-0 flex-wrap justify-end items-center">
+                  <div className="flex gap-2 shrink-0 flex-wrap sm:justify-end items-center w-full sm:w-auto mt-2 sm:mt-0 pt-3 sm:pt-0 border-t border-ctp-surface1 sm:border-0">
                     {/* Apply Now Button */}
                     <a
                       href={job.url}
+                      className="w-full sm:w-auto"
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      <Button size="sm">Apply Now ↗</Button>
+                      <Button size="sm" className="w-full sm:w-auto">Apply Now ↗</Button>
                     </a>
 
                     {/* View Resume */}
@@ -311,6 +312,7 @@ export default function ApplicationsPage() {
                       <Button
                         size="sm"
                         variant="secondary"
+                        className="flex-1 sm:flex-none"
                         onClick={() => setViewJob(job)}
                       >
                         View Resume
@@ -341,7 +343,7 @@ export default function ApplicationsPage() {
       {viewJob && (
         <div className="fixed inset-0 bg-black/60 flex items-start justify-center z-50 overflow-y-auto py-8">
           <div className="bg-ctp-surface0 border border-ctp-surface1 rounded-xl w-full max-w-3xl mx-4">
-            <div className="flex items-center justify-between p-4 border-b border-ctp-surface1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border-b border-ctp-surface1">
               <div>
                 <h2 className="font-bold text-lg">
                   {viewJob.title}
@@ -351,13 +353,14 @@ export default function ApplicationsPage() {
                   {viewJob.location && ` · ${viewJob.location}`}
                 </p>
               </div>
-              <div className="flex gap-2 items-center">
+              <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center w-full sm:w-auto mt-3 sm:mt-0 justify-end">
                 <a
                   href={viewJob.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  className="w-full sm:w-auto"
                 >
-                  <Button size="sm">
+                  <Button size="sm" className="w-full sm:w-auto">
                     Apply Now ↗
                   </Button>
                 </a>
@@ -370,20 +373,21 @@ export default function ApplicationsPage() {
                 </Button>
               </div>
             </div>
-            <div className="p-6 space-y-6">
-              {viewJob.tailored_resume && (
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
-                      Tailored Resume
-                    </h3>
-                    <div className="flex gap-1.5">
+              <div className="p-4 sm:p-6 space-y-6">
+                {viewJob.tailored_resume && (
+                  <div>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-3 gap-2">
+                      <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
+                        Tailored Resume
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5 w-full sm:w-auto">
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() =>
                           copyToClipboard(viewJob.tailored_resume!, "Resume")
                         }
+                        className="flex-1 sm:flex-none"
                       >
                         {copied === "Resume" ? "✓ Copied!" : "📋 Copy"}
                       </Button>
@@ -414,17 +418,18 @@ export default function ApplicationsPage() {
               )}
               {viewJob.cover_letter && (
                 <div>
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-3 gap-2">
                     <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
                       Cover Letter
                     </h3>
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 w-full sm:w-auto">
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() =>
                           copyToClipboard(viewJob.cover_letter!, "Cover Letter")
                         }
+                        className="flex-1 sm:flex-none"
                       >
                         {copied === "Cover Letter" ? "✓ Copied!" : "📋 Copy"}
                       </Button>

@@ -100,7 +100,7 @@ export default function LandingPage() {
   if (session) return null; // redirecting to dashboard
 
   return (
-    <div className="min-h-screen overflow-hidden">
+    <div className="min-h-screen overflow-x-hidden">
       {/* Animated background */}
       <div className="fixed inset-0 -z-10">
         <div className="absolute top-[-20%] left-[-10%] w-[600px] h-[600px] bg-ctp-mauve/8 rounded-full blur-[120px] animate-pulse" />
