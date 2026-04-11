@@ -91,10 +91,17 @@ export async function POST(req: NextRequest) {
         `SELECT description, title, company FROM scraped_jobs WHERE user_id = $1 AND url = $2 LIMIT 1`,
         [session.user.id, jobUrl]
       );
-      if (rows[0]?.description) {
-        jobText = rows[0].description;
+      if (rows[0]) {
+        let desc = rows[0].description;
+        if (!desc || desc.trim().length < 20) {
+           desc = `No detailed description available. Infer requirements based on the job title "${rows[0].title}" at ${rows[0].company || "this company"}. Consider typical responsibilities, required skills, and qualifications for this type of role.`;
+        }
+        
+        jobText = desc;
         // Enrich with title/company context
-        if (rows[0].title) jobText = `Job Title: ${rows[0].title}\nCompany: ${rows[0].company || "Unknown"}\n\n${jobText}`;
+        if (rows[0].title) {
+          jobText = `Job Title: ${rows[0].title}\nCompany: ${rows[0].company || "Unknown"}\n\n${jobText}`;
+        }
       }
     } catch (e) {
       console.error("DB lookup for job description failed:", e);
