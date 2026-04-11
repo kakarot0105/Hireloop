@@ -150,6 +150,156 @@ async function scrapeWithApify(apiKey: string, role: string, location: string): 
   return [...linkedin, ...glassdoor, ...google];
 }
 
+// ─── RemoteOK (free, no key) ──────────────────────────────────────────────────
+// Ported from JobBot: app/jobs.py search_remoteok()
+async function scrapeRemoteOK(role: string): Promise<ScrapedJob[]> {
+  const jobs: ScrapedJob[] = [];
+  try {
+    const res = await fetch("https://remoteok.com/api", {
+      headers: { "User-Agent": "Hireloop/1.0" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return jobs;
+    const data = await res.json();
+    const keywords = role.toLowerCase().split(/\s+/);
+    for (const item of data) {
+      if (!item || !item.position) continue;
+      const title = String(item.position || "");
+      const tags = Array.isArray(item.tags) ? item.tags.join(" ") : "";
+      if (!keywords.some(kw => title.toLowerCase().includes(kw) || tags.toLowerCase().includes(kw))) continue;
+      let salary = "";
+      if (item.salary_min && item.salary_max) salary = `$${Number(item.salary_min).toLocaleString()} - $${Number(item.salary_max).toLocaleString()}`;
+      else if (item.salary_min) salary = `$${Number(item.salary_min).toLocaleString()}+`;
+      jobs.push({
+        title: title.substring(0, 200),
+        company: String(item.company || "").substring(0, 100),
+        location: String(item.location || "Remote").substring(0, 100),
+        salary: salary.substring(0, 50),
+        url: String(item.url || `https://remoteok.com/remote-jobs/${item.slug || ""}`).substring(0, 500),
+        description: String(item.description || "").replace(/<[^>]*>/g, "").substring(0, 500),
+        job_type: "Full-time",
+      });
+    }
+    console.log(`RemoteOK: found ${jobs.length} jobs`);
+  } catch (e: any) {
+    console.error("RemoteOK error:", e?.message);
+  }
+  return jobs;
+}
+
+// ─── JSearch via RapidAPI (free tier: 500 req/month) ──────────────────────────
+// Ported from JobBot: app/jobs.py search_jsearch()
+// Aggregates: LinkedIn, Indeed, Glassdoor, ZipRecruiter
+async function scrapeJSearch(role: string, location: string): Promise<ScrapedJob[]> {
+  const rapidApiKey = process.env.RAPIDAPI_KEY || "";
+  if (!rapidApiKey) return [];
+  const jobs: ScrapedJob[] = [];
+  try {
+    const query = `${role} ${location || "remote"}`;
+    const params = new URLSearchParams({
+      query,
+      page: "1",
+      num_pages: "2",
+      date_posted: "week",
+    });
+    const res = await fetch(`https://jsearch.p.rapidapi.com/search?${params.toString()}`, {
+      headers: {
+        "X-RapidAPI-Key": rapidApiKey,
+        "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return jobs;
+    const data = await res.json();
+    for (const item of (data.data || [])) {
+      let salary = "";
+      if (item.job_min_salary && item.job_max_salary)
+        salary = `$${Math.round(item.job_min_salary).toLocaleString()} - $${Math.round(item.job_max_salary).toLocaleString()}`;
+      else if (item.job_min_salary)
+        salary = `$${Math.round(item.job_min_salary).toLocaleString()}+`;
+      const loc = [item.job_city, item.job_state].filter(Boolean).join(", ") || "Remote";
+      jobs.push({
+        title: String(item.job_title || "").substring(0, 200),
+        company: String(item.employer_name || "").substring(0, 100),
+        location: loc.substring(0, 100),
+        salary: salary.substring(0, 50),
+        url: String(item.job_apply_link || item.job_google_link || "").substring(0, 500),
+        description: String(item.job_description || "").substring(0, 500),
+        job_type: String(item.job_employment_type || "FULLTIME")
+          .replace("FULLTIME", "Full-time")
+          .replace("CONTRACTOR", "Contract")
+          .replace("PARTTIME", "Part-time")
+          .substring(0, 50),
+      });
+    }
+    console.log(`JSearch (LinkedIn/Indeed/Glassdoor): found ${jobs.length} jobs`);
+  } catch (e: any) {
+    console.error("JSearch error:", e?.message);
+  }
+  return jobs;
+}
+
+// ─── Arbeitnow (free, no key) ─────────────────────────────────────────────────
+// Ported from JobBot: app/jobs.py search_arbeitnow()
+async function scrapeArbeitnow(role: string): Promise<ScrapedJob[]> {
+  const jobs: ScrapedJob[] = [];
+  try {
+    const res = await fetch("https://www.arbeitnow.com/api/job-board-api", {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return jobs;
+    const data = await res.json();
+    const keywords = role.toLowerCase().split(/\s+/);
+    for (const item of (data.data || [])) {
+      const title = String(item.title || "");
+      const tags = Array.isArray(item.tags) ? item.tags.join(" ") : "";
+      if (!keywords.some(kw => title.toLowerCase().includes(kw) || tags.toLowerCase().includes(kw))) continue;
+      jobs.push({
+        title: title.substring(0, 200),
+        company: String(item.company_name || "").substring(0, 100),
+        location: String(item.location || "Remote").substring(0, 100),
+        salary: "",
+        url: String(item.url || "").substring(0, 500),
+        description: String(item.description || "").replace(/<[^>]*>/g, "").substring(0, 500),
+        job_type: item.remote ? "Remote" : "Full-time",
+      });
+    }
+    console.log(`Arbeitnow: found ${jobs.length} jobs`);
+  } catch (e: any) {
+    console.error("Arbeitnow error:", e?.message);
+  }
+  return jobs;
+}
+
+// ─── FindWork.dev (free, no key, dev/data jobs) ───────────────────────────────
+// Ported from JobBot: app/jobs.py search_findwork()
+async function scrapeFindWork(role: string): Promise<ScrapedJob[]> {
+  const jobs: ScrapedJob[] = [];
+  try {
+    const res = await fetch(`https://findwork.dev/api/jobs/?search=${encodeURIComponent(role)}&sort_by=relevance`, {
+      headers: { "User-Agent": "Hireloop/1.0" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return jobs;
+    const data = await res.json();
+    for (const item of (data.results || [])) {
+      jobs.push({
+        title: String(item.role || "").substring(0, 200),
+        company: String(item.company_name || "").substring(0, 100),
+        location: String(item.location || "Remote").substring(0, 100),
+        salary: "",
+        url: String(item.url || "").substring(0, 500),
+        description: String(item.text || "").replace(/<[^>]*>/g, "").substring(0, 500),
+        job_type: String(item.employment_type || "Full-time").substring(0, 50),
+      });
+    }
+    console.log(`FindWork: found ${jobs.length} jobs`);
+  } catch (e: any) {
+    console.error("FindWork error:", e?.message);
+  }
+  return jobs;
+}
+
 // ─── Remotive fallback (free, no key) ────────────────────────────────────────
 // Fields: title, company_name, candidate_required_location, salary, url, job_type, description
 async function scrapeWithRemotive(role: string, location: string): Promise<ScrapedJob[]> {
@@ -306,16 +456,25 @@ export async function POST(req: NextRequest) {
       if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // 3. Always try BOTH free scrapers for maximum results
+    // 3. Run ALL free scrapers in parallel for maximum results
     if (allJobs.length === 0 && (scraper === "auto" || scraper === "remotive" || scraper === "jobicy")) {
-      console.log("Trying free scrapers (Remotive + Jobicy)...");
-      const [remotiveJobs, jobicyJobs] = await Promise.all([
+      console.log("Trying all free scrapers in parallel...");
+      const results = await Promise.allSettled([
+        scrapeRemoteOK(role),
+        scrapeJSearch(role, loc),
+        scrapeArbeitnow(role),
+        scrapeFindWork(role),
         scrapeWithRemotive(role, loc),
         scrapeWithJobicy(role, loc),
       ]);
-      allJobs = [...remotiveJobs, ...jobicyJobs];
-      if (remotiveJobs.length > 0) usedScraper = "remotive";
-      if (jobicyJobs.length > 0) usedScraper = usedScraper ? `${usedScraper}+jobicy` : "jobicy";
+      const sources: string[] = [];
+      for (const result of results) {
+        if (result.status === "fulfilled" && result.value.length > 0) {
+          allJobs.push(...result.value);
+        }
+      }
+      console.log(`All free scrapers combined: ${allJobs.length} jobs`);
+      usedScraper = "multi-source";
     }
 
     if (allJobs.length === 0) {
