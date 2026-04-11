@@ -151,8 +151,8 @@ async function scrapeWithApify(
   const allJobs: ScrapedJob[] = [];
 
   // LinkedIn Jobs Scraper actor
-  const actorId = "hudolkGwRSdEYjE5b";
-  
+  const actorId = "curious_coder~linkedin-jobs-scraper";
+
   try {
     const run = await client.actor(actorId).call({
       position: role,
@@ -177,7 +177,7 @@ async function scrapeWithApify(
       }
     }
   } catch (e: any) {
-    console.error("Apify scrape failed:", e?.message || e);
+    console.error("Apify scrape failed — actor:", actorId, "| status:", (e as any)?.statusCode, "| message:", e?.message, "| details:", JSON.stringify((e as any)?.data ?? e));
   }
 
   return allJobs;
