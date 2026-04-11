@@ -15,6 +15,15 @@ interface ScrapedJob {
   job_type: string;
 }
 
+// Check if a job is relevant to the search query
+function isRelevantJob(job: ScrapedJob, role: string): boolean {
+  const keywords = role.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+  if (keywords.length === 0) return true;
+  const text = `${job.title} ${job.description} ${job.company}`.toLowerCase();
+  // At least one keyword must match
+  return keywords.some(kw => text.includes(kw));
+}
+
 // ─── Apify: exact port of JobBot's run_apify_actor ───────────────────────────
 // JobBot source: app/jobs.py run_apify_actor()
 // Uses run-sync-get-dataset-items to avoid the async polling problem that
@@ -300,6 +309,102 @@ async function scrapeFindWork(role: string): Promise<ScrapedJob[]> {
   return jobs;
 }
 
+// ─── LinkedIn Public Search (free, no key, scraping) ──────────────────────────
+// Ported from JobBot: app/jobs.py search_linkedin_public()
+async function scrapeLinkedInPublic(role: string, location: string): Promise<ScrapedJob[]> {
+  const jobs: ScrapedJob[] = [];
+  try {
+    const keyword = encodeURIComponent(role);
+    const loc = encodeURIComponent(location || "United States");
+    const url = `https://www.linkedin.com/jobs/search?keywords=${keyword}&location=${loc}&f_WT=2&position=1&pageNum=0`;
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return jobs;
+    const html = await res.text();
+    // Parse job cards from HTML
+    const titlePattern = /<a[^>]*class="[^"]*base-card__full-link[^"]*"[^>]*href="([^"]*)"[^>]*>\s*<span[^>]*>([^<]*)<\/span>/g;
+    const companyPattern = /<h4[^>]*class="[^"]*base-search-card__subtitle[^"]*"[^>]*>\s*<a[^>]*>([^<]*)<\/a>/g;
+    const locationPattern = /<span[^>]*class="[^"]*job-search-card__location[^"]*"[^>]*>([^<]*)<\/span>/g;
+
+    const titles: [string, string][] = [];
+    const companies: string[] = [];
+    const locations: string[] = [];
+    let m;
+    while ((m = titlePattern.exec(html)) !== null) titles.push([m[1], m[2]]);
+    while ((m = companyPattern.exec(html)) !== null) companies.push(m[1]);
+    while ((m = locationPattern.exec(html)) !== null) locations.push(m[1]);
+
+    for (let i = 0; i < Math.min(titles.length, 15); i++) {
+      const [link, title] = titles[i];
+      jobs.push({
+        title: title.trim().substring(0, 200),
+        company: (companies[i] || "").trim().substring(0, 100),
+        location: (locations[i] || "Remote").trim().substring(0, 100),
+        salary: "",
+        url: link.split("?")[0].substring(0, 500),
+        description: "",
+        job_type: "Full-time",
+      });
+    }
+    console.log(`LinkedIn (public): found ${jobs.length} jobs`);
+  } catch (e: any) {
+    console.error("LinkedIn public error:", e?.message);
+  }
+  return jobs;
+}
+
+// ─── Indeed RSS Feed (free, no key) ───────────────────────────────────────────
+// Ported from JobBot: app/jobs.py search_indeed_rss()
+async function scrapeIndeedRSS(role: string, location: string): Promise<ScrapedJob[]> {
+  const jobs: ScrapedJob[] = [];
+  try {
+    const keyword = encodeURIComponent(role);
+    const loc = encodeURIComponent(location || "Remote");
+    const url = `https://www.indeed.com/rss?q=${keyword}&l=${loc}&sort=date&limit=25`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Hireloop/1.0" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return jobs;
+    const xml = await res.text();
+    // Simple XML parsing for RSS items
+    const itemPattern = /<item>([\s\S]*?)<\/item>/g;
+    const tagPattern = (tag: string) => new RegExp(`<${tag}>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?<\\/${tag}>`, "s");
+    let item;
+    while ((item = itemPattern.exec(xml)) !== null) {
+      const content = item[1];
+      const titleMatch = content.match(tagPattern("title"));
+      const linkMatch = content.match(tagPattern("link"));
+      const descMatch = content.match(tagPattern("description"));
+      if (!titleMatch || !linkMatch) continue;
+      let title = titleMatch[1].trim();
+      let company = "Indeed Job";
+      if (title.includes(" - ")) {
+        const parts = title.split(" - ");
+        company = parts.pop() || company;
+        title = parts.join(" - ");
+      }
+      jobs.push({
+        title: title.substring(0, 200),
+        company: company.trim().substring(0, 100),
+        location: location || "Remote",
+        salary: "",
+        url: (linkMatch[1] || "").trim().substring(0, 500),
+        description: (descMatch?.[1] || "").replace(/<[^>]*>/g, "").substring(0, 500),
+        job_type: "Full-time",
+      });
+    }
+    console.log(`Indeed RSS: found ${jobs.length} jobs`);
+  } catch (e: any) {
+    console.error("Indeed RSS error:", e?.message);
+  }
+  return jobs;
+}
+
 // ─── Remotive fallback (free, no key) ────────────────────────────────────────
 // Fields: title, company_name, candidate_required_location, salary, url, job_type, description
 async function scrapeWithRemotive(role: string, location: string): Promise<ScrapedJob[]> {
@@ -330,6 +435,8 @@ async function scrapeWithRemotive(role: string, location: string): Promise<Scrap
         const title = String(j.title || "").trim();
         const url = String(j.url || "").trim();
         if (!title || !url || seenUrls.has(url)) continue;
+        // When using no-filter fallback, check relevance
+        if (!term && !isRelevantJob({ title, description: String(j.description || ""), company: String(j.company_name || ""), location: "", salary: "", url, job_type: "" }, role)) continue;
         seenUrls.add(url);
         allJobs.push({
           title: title.substring(0, 200),
@@ -377,6 +484,8 @@ async function scrapeWithJobicy(role: string, location: string): Promise<Scraped
       const title = String(j.jobTitle || "").trim();
       const url = String(j.url || "").trim();
       if (!title || !url) continue;
+      // Filter by relevance - at least one keyword must match
+      if (!isRelevantJob({ title, description: String(j.jobExcerpt || ""), company: String(j.companyName || ""), location: "", salary: "", url, job_type: "" }, role)) continue;
       const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
       const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
       const currency = String(j.salaryCurrency || "USD");
@@ -464,6 +573,8 @@ export async function POST(req: NextRequest) {
         scrapeJSearch(role, loc),
         scrapeArbeitnow(role),
         scrapeFindWork(role),
+        scrapeLinkedInPublic(role, loc),
+        scrapeIndeedRSS(role, loc),
         scrapeWithRemotive(role, loc),
         scrapeWithJobicy(role, loc),
       ]);
@@ -496,7 +607,11 @@ export async function POST(req: NextRequest) {
       return true;
     });
 
-    const jobs = uniqueJobs.slice(0, 25);
+    // Final relevance filter — only keep jobs matching search keywords
+    const relevantJobs = uniqueJobs.filter(j => isRelevantJob(j, role));
+    console.log(`Relevance filter: ${uniqueJobs.length} → ${relevantJobs.length} jobs`);
+
+    const jobs = relevantJobs.slice(0, 50);
 
     // Save to scraped_jobs table
     const pool = getPool();

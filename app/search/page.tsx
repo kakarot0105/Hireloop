@@ -18,6 +18,28 @@ interface ScrapedJob {
 
 const JOB_TYPES = ["Any", "Full Time", "Contract", "C2C"];
 const FREQUENCIES = ["Daily", "Weekly", "Bi-weekly"];
+const COUNTRIES = [
+  "Remote / Any",
+  "United States",
+  "Canada",
+  "United Kingdom",
+  "Germany",
+  "India",
+  "Australia",
+  "France",
+  "Netherlands",
+  "Singapore",
+  "Japan",
+  "Brazil",
+  "Ireland",
+  "Sweden",
+  "Switzerland",
+  "UAE",
+  "Spain",
+  "Italy",
+  "Poland",
+  "Other",
+];
 
 export default function SearchPage() {
   const { data: session } = useSession();
@@ -120,7 +142,7 @@ export default function SearchPage() {
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Search Jobs</h1>
         <p className="text-ctp-subtext0 mt-1">
-          Search LinkedIn &amp; Indeed for matching jobs
+          Searches 6+ job boards: RemoteOK, Remotive, Jobicy, JSearch, Arbeitnow, FindWork
         </p>
         {remainingFree !== null && remainingFree > 0 && (
           <Badge color="green" className="mt-2">
@@ -179,17 +201,20 @@ export default function SearchPage() {
             </select>
           </div>
           <div>
-            <Label htmlFor="location">Location (blank = remote/any)</Label>
-            <input
+            <Label htmlFor="location">Country</Label>
+            <select
               id="location"
-              type="text"
-              placeholder="e.g. New York, Remote"
               value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+              onChange={(e) => setLocation(e.target.value === "Remote / Any" ? "" : e.target.value)}
               disabled={loading}
               className={inputClass}
-            />
+            >
+              {COUNTRIES.map((c) => (
+                <option key={c} value={c === "Remote / Any" ? "" : c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
         <Button onClick={handleSearch} disabled={loading || !role.trim()}>
