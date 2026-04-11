@@ -100,13 +100,20 @@ Rules:
 - Keep all information truthful
 - Format resume as clean markdown with: Summary, Experience, Skills, Education
 - Write a compelling cover letter (3-4 paragraphs) explaining why the candidate is a great fit
+- If the job description is minimal or missing, INFER typical requirements from the job title, company, and industry. Use your knowledge of what such a role typically requires to create relevant resume tailoring.
 
 IMPORTANT: Output the resume first, then after a line "---COVER LETTER---" output the cover letter.`;
+
+    const jobDesc = job.description && job.description.trim().length > 30
+      ? job.description
+      : `No detailed description available. Infer requirements based on the job title "${job.title}" at ${job.company || "this company"} in ${job.location || "unknown location"}. Consider typical responsibilities, required skills, and qualifications for this type of role.`;
 
     const userPrompt = `JOB TITLE: ${job.title}
 COMPANY: ${job.company}
 LOCATION: ${job.location || "Not specified"}
-JOB DESCRIPTION: ${job.description || "Not provided"}
+SALARY: ${job.salary || "Not specified"}
+JOB TYPE: ${job.job_type || "Not specified"}
+JOB DESCRIPTION: ${jobDesc}
 
 CANDIDATE RESUME:
 ${job.resume_text}`;
