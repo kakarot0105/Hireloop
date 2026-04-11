@@ -155,27 +155,42 @@ async function scrapeWithApify(apiKey: string, role: string, location: string): 
 async function scrapeWithRemotive(role: string, location: string): Promise<ScrapedJob[]> {
   const allJobs: ScrapedJob[] = [];
   try {
-    const params = new URLSearchParams({ limit: "50" });
-    if (role) params.set("search", role);
-    const res = await fetch(`https://remotive.com/api/remote-jobs?${params.toString()}`, {
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) throw new Error(`Remotive HTTP ${res.status}`);
-    const data = await res.json();
-    const jobs: any[] = data.jobs || [];
-    for (const j of jobs) {
-      const title = String(j.title || "").trim();
-      const url = String(j.url || "").trim();
-      if (!title || !url) continue;
-      allJobs.push({
-        title: title.substring(0, 200),
-        company: String(j.company_name || "").substring(0, 100),
-        location: String(j.candidate_required_location || "Remote").substring(0, 100),
-        salary: String(j.salary || "").substring(0, 50),
-        url: url.substring(0, 500),
-        description: String(j.description || "").replace(/<[^>]*>/g, "").substring(0, 500),
-        job_type: String(j.job_type || "").substring(0, 50),
+    // Remotive search is strict — "software engineer" returns 0 but "engineer" returns results
+    // Try full query first, then individual words, then no filter
+    const searchTerms = [role];
+    if (role.includes(" ")) {
+      searchTerms.push(...role.split(" ").filter(w => w.length > 2));
+    }
+    searchTerms.push(""); // no filter fallback
+
+    const seenUrls = new Set<string>();
+
+    for (const term of searchTerms) {
+      if (allJobs.length >= 20) break; // enough results
+
+      const params = new URLSearchParams({ limit: "50" });
+      if (term) params.set("search", term);
+      const res = await fetch(`https://remotive.com/api/remote-jobs?${params.toString()}`, {
+        signal: AbortSignal.timeout(20000),
       });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const jobs: any[] = data.jobs || [];
+      for (const j of jobs) {
+        const title = String(j.title || "").trim();
+        const url = String(j.url || "").trim();
+        if (!title || !url || seenUrls.has(url)) continue;
+        seenUrls.add(url);
+        allJobs.push({
+          title: title.substring(0, 200),
+          company: String(j.company_name || "").substring(0, 100),
+          location: String(j.candidate_required_location || "Remote").substring(0, 100),
+          salary: String(j.salary || "").substring(0, 50),
+          url: url.substring(0, 500),
+          description: String(j.description || "").replace(/<[^>]*>/g, "").substring(0, 500),
+          job_type: String(j.job_type || "").substring(0, 50),
+        });
+      }
     }
     console.log(`Remotive: found ${allJobs.length} jobs`);
   } catch (e: any) {
@@ -291,18 +306,16 @@ export async function POST(req: NextRequest) {
       if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // 3. Fall back to Remotive
-    if (allJobs.length === 0 && (scraper === "auto" || scraper === "remotive")) {
-      console.log("Falling back to Remotive...");
-      allJobs = await scrapeWithRemotive(role, loc);
-      if (allJobs.length > 0) usedScraper = "remotive";
-    }
-
-    // 4. Fall back to Jobicy
-    if (allJobs.length === 0 && (scraper === "auto" || scraper === "jobicy")) {
-      console.log("Falling back to Jobicy...");
-      allJobs = await scrapeWithJobicy(role, loc);
-      if (allJobs.length > 0) usedScraper = "jobicy";
+    // 3. Always try BOTH free scrapers for maximum results
+    if (allJobs.length === 0 && (scraper === "auto" || scraper === "remotive" || scraper === "jobicy")) {
+      console.log("Trying free scrapers (Remotive + Jobicy)...");
+      const [remotiveJobs, jobicyJobs] = await Promise.all([
+        scrapeWithRemotive(role, loc),
+        scrapeWithJobicy(role, loc),
+      ]);
+      allJobs = [...remotiveJobs, ...jobicyJobs];
+      if (remotiveJobs.length > 0) usedScraper = "remotive";
+      if (jobicyJobs.length > 0) usedScraper = usedScraper ? `${usedScraper}+jobicy` : "jobicy";
     }
 
     if (allJobs.length === 0) {
