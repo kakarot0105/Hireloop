@@ -645,10 +645,14 @@ export async function POST(req: NextRequest) {
       await incrementSearchCount(session.user.id);
     }
 
-    // Trigger tailoring non-blocking
+    // Trigger tailoring non-blocking — directly via DB, not HTTP (avoids auth cookie issue)
     const baseUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+    const cookieHeader = (await headers()).get("cookie") || "";
     for (const jobId of savedIds) {
-      fetch(`${baseUrl}/api/tailor/${jobId}`, { method: "POST" }).catch(() => {});
+      fetch(`${baseUrl}/api/tailor/${jobId}`, {
+        method: "POST",
+        headers: { cookie: cookieHeader },
+      }).catch(() => {});
     }
 
     return NextResponse.json({

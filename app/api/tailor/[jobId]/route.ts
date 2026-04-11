@@ -182,7 +182,7 @@ ${job.resume_text}`;
     // Save tailored content
     await pool.query(
       `UPDATE scraped_jobs
-       SET tailored_resume = $1, cover_letter = $2, status = 'tailored', updated_at = now()
+       SET tailored_resume = $1, cover_letter = $2, updated_at = now()
        WHERE id = $3`,
       [tailoredResume, coverLetter, jobId]
     );

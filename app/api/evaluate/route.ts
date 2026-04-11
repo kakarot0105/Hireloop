@@ -41,8 +41,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { jobUrl, jobDescription, userResume, saveApplication } = await req.json();
-  const resumeText = userResume || "";
+  const body = await req.json();
+  const { jobUrl, jobDescription, saveApplication } = body;
+  let resumeText = body.userProfile || body.userResume || "";
+
+  // If no resume sent, load from profiles
+  if (!resumeText) {
+    try {
+      const pool = getPool();
+      const { rows } = await pool.query(
+        `SELECT resume_text FROM profiles WHERE user_id = $1`,
+        [session.user.id]
+      );
+      resumeText = rows[0]?.resume_text || "";
+    } catch {}
+  }
+
 
   // Get user's AI settings
   const userSettings = await getUserAISettings(session.user.id);
