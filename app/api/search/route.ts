@@ -82,7 +82,9 @@ async function scrapeApifyLinkedIn(role: string, location: string, apiKey: strin
   return jobs;
 }
 
-// ─── Glassdoor Jobs Scraper ───────────────────────────────────────────────────
+import { executeTailoring } from "../tailor/[jobId]/route";
+
+// ─── Search Main Route Handler ───────────────────────────────────────────────────
 // Actor: radeance/glassdoor-jobs-scraper
 // Input: {query: "role", location: "location", maxItems: 50}
 // Response fields: jobTitle/title, companyName/company, location, salary, jobType, jobUrl/url, jobDescription, postedAt
@@ -646,13 +648,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Trigger tailoring non-blocking — directly via DB, not HTTP (avoids auth cookie issue)
-    const baseUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
-    const cookieHeader = (await headers()).get("cookie") || "";
     for (const jobId of savedIds) {
-      fetch(`${baseUrl}/api/tailor/${jobId}`, {
-        method: "POST",
-        headers: { cookie: cookieHeader },
-      }).catch(() => {});
+      executeTailoring(jobId, session.user.id).catch(e => console.error("Background tailor failed:", e));
     }
 
     return NextResponse.json({

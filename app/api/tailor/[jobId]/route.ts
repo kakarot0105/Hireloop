@@ -35,16 +35,7 @@ async function incrementTailorCount(userId: string): Promise<number> {
 }
 
 // POST /api/tailor/[jobId] - Generate tailored resume for a scraped job
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ jobId: string }> }
-) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const { jobId } = await params;
+export async function executeTailoring(jobId: string, userId: string) {
   const pool = getPool();
 
   // Get job details
@@ -53,39 +44,34 @@ export async function POST(
      FROM scraped_jobs sj
      LEFT JOIN profiles p ON p.user_id = sj.user_id
      WHERE sj.id = $1 AND sj.user_id = $2`,
-    [jobId, session.user.id]
+    [jobId, userId]
   );
 
   if (jobRows.length === 0) {
-    return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    return { error: "Job not found", status: 404 };
   }
 
   const job = jobRows[0];
 
   // If no resume uploaded, can't tailor
   if (!job.resume_text) {
-    return NextResponse.json(
-      { error: "No resume uploaded. Please go to your Profile page and upload your resume first." },
-      { status: 400 }
-    );
+    return { error: "No resume uploaded. Please go to your Profile page and upload your resume first.", status: 400 };
   }
 
   // Get user's AI settings
-  const userSettings = await getUserAISettings(session.user.id);
+  const userSettings = await getUserAISettings(userId);
   const hasUserProvidedKey = !!userSettings.apiKey;
 
   // Freemium check: 5 free tailored resumes via Groq, then require own key
   if (!hasUserProvidedKey) {
-    const currentCount = await getTailorCount(session.user.id);
+    const currentCount = await getTailorCount(userId);
     if (currentCount >= FREE_TAILOR_LIMIT) {
-      return NextResponse.json(
-        {
-          error: "Free tailored resumes exhausted",
-          message: `You've used all ${FREE_TAILOR_LIMIT} free tailored resumes. Please add your own API key in Settings to continue.`,
-          requiresApiKey: true,
-        },
-        { status: 403 }
-      );
+      return {
+        error: "Free tailored resumes exhausted",
+        message: `You've used all ${FREE_TAILOR_LIMIT} free tailored resumes. Please add your own API key in Settings to continue.`,
+        requiresApiKey: true,
+        status: 403
+      };
     }
   }
 
@@ -150,7 +136,7 @@ ${job.resume_text}`;
           system: systemPrompt,
           messages: [{ role: "user", content: userPrompt }],
         });
-        const content = message.content[0].type === "text" ? message.content[0].text : "";
+        const content = (message.content[0] as any).text || "";
         const parts = content.split(/---\s*COVER\s*LETTER\s*---/i);
         tailoredResume = parts[0]?.trim() || content;
         coverLetter = parts[1]?.trim() || "";
@@ -189,7 +175,7 @@ ${job.resume_text}`;
 
     // Increment usage count if using free tier
     if (!hasUserProvidedKey) {
-      await incrementTailorCount(session.user.id);
+      await incrementTailorCount(userId);
     }
 
     // Create notification
@@ -197,18 +183,35 @@ ${job.resume_text}`;
       `INSERT INTO notifications (user_id, message, link)
        VALUES ($1, $2, $3)`,
       [
-        session.user.id,
+        userId,
         `Tailored resume ready for ${job.title} at ${job.company}`,
         `/applications`,
       ]
     );
 
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error("Tailoring error:", error);
-    return NextResponse.json(
-      { error: "Failed to tailor resume" },
-      { status: 500 }
-    );
+    return { success: true, status: 200 };
+  } catch (error: any) {
+    console.error(`Tailoring error for job ${jobId}:`, error);
+    return { error: "Failed to tailor resume", status: 500 };
   }
+}
+
+// POST /api/tailor/[jobId] - Generate tailored resume for a scraped job
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ jobId: string }> }
+) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { jobId } = await params;
+  const result = await executeTailoring(jobId, session.user.id);
+  
+  if (result.error) {
+    return NextResponse.json(result, { status: result.status });
+  }
+
+  return NextResponse.json({ success: true });
 }
