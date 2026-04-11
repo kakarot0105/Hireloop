@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import FirecrawlApp from "@mendable/firecrawl-js";
 import { ApifyClient } from "apify-client";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
@@ -17,131 +16,8 @@ interface ScrapedJob {
   job_type: string;
 }
 
-function parseJobsFromMarkdown(markdown: string, defaultLocation: string): ScrapedJob[] {
-  if (!markdown || typeof markdown !== 'string') return [];
-  
-  const lines = markdown.split("\n");
-  const jobs: ScrapedJob[] = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) continue;
-    
-    if (line.includes('linkedin.com/jobs/view') && line.includes("[")) {
-      try {
-        const titleMatch = line.match(/\[([^\]]+)\]/);
-        const urlMatch = line.match(/\((https?:\/\/[^)]+linkedin\.com\/jobs\/view\/[^)]+)\)/);
-        
-        if (titleMatch && titleMatch[1] && urlMatch && urlMatch[1]) {
-          const company = lines[i + 1] ? lines[i + 1].replace(/^[-*#>\s]+/, "").trim() : "";
-          const loc = lines[i + 2] ? lines[i + 2].replace(/^[-*#>\s]+/, "").trim() : defaultLocation;
-          const desc = lines[i + 3] ? lines[i + 3].replace(/^[-*#>\s]+/, "").trim() : "";
-          
-          // Validate URL
-          let url = urlMatch[1];
-          if (!url.startsWith('http')) {
-            url = 'https://' + url;
-          }
-          
-          jobs.push({
-            title: titleMatch[1].substring(0, 200),
-            company: company.substring(0, 100),
-            location: loc.substring(0, 100),
-            salary: "",
-            url: url.substring(0, 500),
-            description: desc.substring(0, 500),
-            job_type: "",
-          });
-        }
-      } catch (e) {
-        console.error("Error parsing job line:", e);
-        continue;
-      }
-    }
-  }
-  return jobs;
-}
-
-function parseIndeedJobsFromMarkdown(markdown: string, defaultLocation: string): ScrapedJob[] {
-  if (!markdown || typeof markdown !== 'string') return [];
-  
-  const lines = markdown.split("\n");
-  const jobs: ScrapedJob[] = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) continue;
-    
-    if (line.includes('indeed.com') && line.includes("[")) {
-      try {
-        const titleMatch = line.match(/\[([^\]]+)\]/);
-        const urlMatch = line.match(/\((https?:\/\/[^)]+indeed\.com[^)]+)\)/);
-        
-        if (titleMatch && titleMatch[1] && urlMatch && urlMatch[1]) {
-          const company = lines[i + 1] ? lines[i + 1].replace(/^[-*#>\s]+/, "").trim() : "";
-          const loc = lines[i + 2] ? lines[i + 2].replace(/^[-*#>\s]+/, "").trim() : defaultLocation;
-          const salary = lines[i + 3] ? lines[i + 3].replace(/^[-*#>\s]+/, "").trim() : "";
-          
-          // Validate URL
-          let url = urlMatch[1];
-          if (!url.startsWith('http')) {
-            url = 'https://' + url;
-          }
-          
-          jobs.push({
-            title: titleMatch[1].substring(0, 200),
-            company: company.substring(0, 100),
-            location: loc.substring(0, 100),
-            salary: (salary.includes("$") || salary.toLowerCase().includes("hour")) ? salary.substring(0, 50) : "",
-            url: url.substring(0, 500),
-            description: "",
-            job_type: "",
-          });
-        }
-      } catch (e) {
-        console.error("Error parsing indeed job line:", e);
-        continue;
-      }
-    }
-  }
-  return jobs;
-}
-
-// Scrape using Firecrawl
-async function scrapeWithFirecrawl(
-  apiKey: string,
-  role: string,
-  location: string
-): Promise<ScrapedJob[]> {
-  const firecrawl = new FirecrawlApp({ apiKey });
-  const allJobs: ScrapedJob[] = [];
-
-  // Scrape LinkedIn
-  try {
-    const linkedinUrl = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(location)}`;
-    const result = await firecrawl.scrape(linkedinUrl, { formats: ["markdown"] });
-    const md = result.markdown || "";
-    const parsed = parseJobsFromMarkdown(md, location);
-    allJobs.push(...parsed);
-  } catch (e: any) {
-    console.error("LinkedIn scrape failed:", e?.message || e);
-  }
-
-  // Scrape Indeed
-  try {
-    const indeedUrl = `https://www.indeed.com/jobs?q=${encodeURIComponent(role)}&l=${encodeURIComponent(location)}`;
-    const result = await firecrawl.scrape(indeedUrl, { formats: ["markdown"] });
-    const md = result.markdown || "";
-    const parsed = parseIndeedJobsFromMarkdown(md, location);
-    allJobs.push(...parsed);
-  } catch (e: any) {
-    console.error("Indeed scrape failed:", e?.message || e);
-  }
-
-  return allJobs;
-}
-
-// Scrape using Apify (LinkedIn Jobs Scraper)
+// Scrape using Apify (LinkedIn Jobs Scraper) — curious_coder~linkedin-jobs-scraper
+// Requires "urls" array input, not position/location params
 async function scrapeWithApify(
   apiKey: string,
   role: string,
@@ -150,36 +26,141 @@ async function scrapeWithApify(
   const client = new ApifyClient({ token: apiKey });
   const allJobs: ScrapedJob[] = [];
 
-  // LinkedIn Jobs Scraper actor
   const actorId = "curious_coder~linkedin-jobs-scraper";
+  const loc = location || "United States";
+  const linkedinUrl = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(loc)}`;
 
   try {
     const run = await client.actor(actorId).call({
-      position: role,
-      location: location || "United States",
-      maxItems: 25,
-      parseCompanyDetails: false,
+      urls: [{ url: linkedinUrl }],
+      maxJobsPerQuery: 25,
     });
 
     const { items } = await client.dataset(run.defaultDatasetId).listItems();
 
     for (const item of items) {
-      if (item.title && item.url) {
+      const title = String(item.title || item.jobTitle || "").trim();
+      const url = String(item.url || item.jobUrl || "").trim();
+      if (title && url) {
         allJobs.push({
-          title: String(item.title).substring(0, 200),
-          company: String(item.companyName || "").substring(0, 100),
-          location: String(item.location || location).substring(0, 100),
+          title: title.substring(0, 200),
+          company: String(item.companyName || item.company || "").substring(0, 100),
+          location: String(item.location || item.jobLocation || loc).substring(0, 100),
           salary: String(item.salary || "").substring(0, 50),
-          url: String(item.url).substring(0, 500),
-          description: String(item.descriptionText || "").substring(0, 500),
+          url: url.substring(0, 500),
+          description: String(item.descriptionText || item.description || "").substring(0, 500),
           job_type: String(item.jobType || "").substring(0, 50),
         });
       }
     }
   } catch (e: any) {
-    console.error("Apify scrape failed — actor:", actorId, "| status:", (e as any)?.statusCode, "| message:", e?.message, "| details:", JSON.stringify((e as any)?.data ?? e));
+    console.error("Apify scrape failed — actor:", actorId, "| message:", e?.message);
   }
 
+  return allJobs;
+}
+
+// Fetch from Remotive public API (no key needed)
+// Fields: title, company_name, candidate_required_location, salary, url, job_type, description
+async function scrapeWithRemotive(role: string, location: string): Promise<ScrapedJob[]> {
+  const allJobs: ScrapedJob[] = [];
+  try {
+    const params = new URLSearchParams({ limit: "25" });
+    if (role) params.set("search", role);
+    const res = await fetch(`https://remotive.com/api/remote-jobs?${params.toString()}`, {
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw new Error(`Remotive HTTP ${res.status}`);
+    const data = await res.json();
+    const jobs: any[] = data.jobs || [];
+    const roleLower = role.toLowerCase();
+    for (const j of jobs) {
+      const title = String(j.title || "").trim();
+      const url = String(j.url || "").trim();
+      if (!title || !url) continue;
+      // Client-side filter: if search didn't work, filter by title relevance
+      if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
+      allJobs.push({
+        title: title.substring(0, 200),
+        company: String(j.company_name || "").substring(0, 100),
+        location: String(j.candidate_required_location || "Remote").substring(0, 100),
+        salary: String(j.salary || "").substring(0, 50),
+        url: url.substring(0, 500),
+        description: String(j.description || "").replace(/<[^>]*>/g, "").substring(0, 500),
+        job_type: String(j.job_type || "").substring(0, 50),
+      });
+    }
+  } catch (e: any) {
+    console.error("Remotive scrape failed:", e?.message);
+  }
+  return allJobs;
+}
+
+// Fetch from Jobicy public API (no key needed)
+// Fields: jobTitle, companyName, jobGeo, salaryMin, salaryMax, salaryCurrency, url, jobType, jobExcerpt
+async function scrapeWithJobicy(role: string, location: string): Promise<ScrapedJob[]> {
+  const allJobs: ScrapedJob[] = [];
+  try {
+    const params = new URLSearchParams({ count: "25" });
+    // Use tag for search (hyphenated)
+    if (role) params.set("tag", role.toLowerCase().replace(/\s+/g, "-"));
+    const res = await fetch(`https://jobicy.com/api/v2/remote-jobs?${params.toString()}`, {
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw new Error(`Jobicy HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data.success && data.statusCode && data.statusCode >= 400) {
+      // Tag not found — fetch general listings instead
+      const res2 = await fetch("https://jobicy.com/api/v2/remote-jobs?count=25", {
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!res2.ok) throw new Error(`Jobicy fallback HTTP ${res2.status}`);
+      const data2 = await res2.json();
+      const jobs: any[] = data2.jobs || [];
+      const roleLower = role.toLowerCase();
+      for (const j of jobs) {
+        const title = String(j.jobTitle || "").trim();
+        const url = String(j.url || "").trim();
+        if (!title || !url) continue;
+        if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
+        const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
+        const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
+        const currency = String(j.salaryCurrency || "USD");
+        const salaryStr = salaryMin > 0 ? `${currency} ${salaryMin.toLocaleString()}${salaryMax > 0 ? ` - ${salaryMax.toLocaleString()}` : "+"}` : "";
+        allJobs.push({
+          title: title.substring(0, 200),
+          company: String(j.companyName || "").substring(0, 100),
+          location: String(j.jobGeo || "Remote").substring(0, 100),
+          salary: salaryStr.substring(0, 50),
+          url: url.substring(0, 500),
+          description: String(j.jobExcerpt || "").substring(0, 500),
+          job_type: Array.isArray(j.jobType) ? j.jobType[0] || "" : String(j.jobType || "").substring(0, 50),
+        });
+      }
+      return allJobs;
+    }
+    const jobs: any[] = data.jobs || [];
+    for (const j of jobs) {
+      const title = String(j.jobTitle || "").trim();
+      const url = String(j.url || "").trim();
+      if (!title || !url) continue;
+      const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
+      const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
+      const currency = String(j.salaryCurrency || "USD");
+      const salaryStr = salaryMin > 0 ? `${currency} ${salaryMin.toLocaleString()}${salaryMax > 0 ? ` - ${salaryMax.toLocaleString()}` : "+"}` : "";
+      allJobs.push({
+        title: title.substring(0, 200),
+        company: String(j.companyName || "").substring(0, 100),
+        location: String(j.jobGeo || "Remote").substring(0, 100),
+        salary: salaryStr.substring(0, 50),
+        url: url.substring(0, 500),
+        description: String(j.jobExcerpt || "").substring(0, 500),
+        job_type: Array.isArray(j.jobType) ? j.jobType[0] || "" : String(j.jobType || "").substring(0, 50),
+      });
+    }
+  } catch (e: any) {
+    console.error("Jobicy scrape failed:", e?.message);
+  }
   return allJobs;
 }
 
@@ -192,7 +173,7 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => ({}));
     const { role, salaryMin, jobType, location, scraper = "auto" } = body;
-    
+
     if (!role?.trim()) {
       return NextResponse.json({ error: "Role is required" }, { status: 400 });
     }
@@ -200,23 +181,21 @@ export async function POST(req: NextRequest) {
     const loc = location?.trim() || "";
 
     // Check user's API keys
-    const userFirecrawlKey = await getUserApiKey(session.user.id, "firecrawl");
     const userApifyKey = await getUserApiKey(session.user.id, "apify");
-    const serverFirecrawlKey = process.env.FIRECRAWL_API_KEY;
     const serverApifyKey = process.env.APIFY_API_KEY;
 
     // Check usage for free tier
     const usage = await getUserUsage(session.user.id);
-    const hasUserProvidedKey = !!(userFirecrawlKey || userApifyKey);
+    const hasUserProvidedKey = !!userApifyKey;
     const hasFreeRemaining = hasFreeSearchesRemaining(usage);
     const remainingFree = getRemainingFreeSearches(usage);
 
     // If no user key and free tier exhausted, require API key
     if (!hasUserProvidedKey && !hasFreeRemaining) {
       return NextResponse.json(
-        { 
-          error: "Free searches exhausted", 
-          message: "You've used all 5 free searches. Please add your own Firecrawl or Apify API key in Settings to continue.",
+        {
+          error: "Free searches exhausted",
+          message: "You've used all 5 free searches. Please add your own Apify API key in Settings to continue.",
           freeSearchesUsed: usage.search_count,
           freeSearchesTotal: 5,
           requiresApiKey: true
@@ -225,56 +204,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Determine which scraper to use
     let allJobs: ScrapedJob[] = [];
     let usedUserKey = false;
     let usedScraper = "";
 
-    // Try user-provided Apify first
+    // 1. Try user-provided Apify key first
     if (userApifyKey && (scraper === "auto" || scraper === "apify")) {
       allJobs = await scrapeWithApify(userApifyKey, role, loc);
       usedUserKey = true;
-      usedScraper = "apify";
+      if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // Try user-provided Firecrawl
-    if (allJobs.length === 0 && userFirecrawlKey && (scraper === "auto" || scraper === "firecrawl")) {
-      allJobs = await scrapeWithFirecrawl(userFirecrawlKey, role, loc);
-      usedUserKey = true;
-      usedScraper = "firecrawl";
+    // 2. Try server Apify key (for free tier)
+    if (allJobs.length === 0 && serverApifyKey && hasFreeRemaining && (scraper === "auto" || scraper === "apify")) {
+      allJobs = await scrapeWithApify(serverApifyKey, role, loc);
+      if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // Fall back to server keys (for free tier)
-    if (allJobs.length === 0 && hasFreeRemaining) {
-      if (serverApifyKey && (scraper === "auto" || scraper === "apify")) {
-        allJobs = await scrapeWithApify(serverApifyKey, role, loc);
-        usedScraper = "apify";
-      }
-      
-      if (allJobs.length === 0 && serverFirecrawlKey && (scraper === "auto" || scraper === "firecrawl")) {
-        allJobs = await scrapeWithFirecrawl(serverFirecrawlKey, role, loc);
-        usedScraper = "firecrawl";
-      }
+    // 3. Fall back to Remotive public API
+    if (allJobs.length === 0 && (scraper === "auto" || scraper === "remotive")) {
+      allJobs = await scrapeWithRemotive(role, loc);
+      if (allJobs.length > 0) usedScraper = "remotive";
     }
 
-    // If still no jobs and using free tier
-    if (allJobs.length === 0 && !hasUserProvidedKey && hasFreeRemaining) {
-      return NextResponse.json(
-        { 
-          error: "No jobs found", 
-          message: "Could not scrape jobs. This might be due to rate limiting or access restrictions. Try adding your own API key for better results.",
-          remainingFreeSearches: remainingFree
-        },
-        { status: 404 }
-      );
+    // 4. Fall back to Jobicy public API
+    if (allJobs.length === 0 && (scraper === "auto" || scraper === "jobicy")) {
+      allJobs = await scrapeWithJobicy(role, loc);
+      if (allJobs.length > 0) usedScraper = "jobicy";
     }
 
-    // If no jobs found with user key
     if (allJobs.length === 0) {
       return NextResponse.json(
-        { 
-          error: "No jobs found", 
-          message: "Could not find any jobs matching your search. Try different keywords or location."
+        {
+          error: "No jobs found",
+          message: "Could not find any jobs matching your search. Try different keywords or location.",
+          remainingFreeSearches: hasUserProvidedKey ? null : remainingFree
         },
         { status: 404 }
       );
@@ -329,9 +293,9 @@ export async function POST(req: NextRequest) {
       fetch(`${baseUrl}/api/tailor/${jobId}`, { method: "POST" }).catch(() => {});
     }
 
-    return NextResponse.json({ 
-      jobs, 
-      usedUserKey, 
+    return NextResponse.json({
+      jobs,
+      usedUserKey,
       scraper: usedScraper || "unknown",
       remainingFreeSearches: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
       freeTier: !hasUserProvidedKey
@@ -340,8 +304,8 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("Search API error:", error);
     return NextResponse.json(
-      { 
-        error: "Search failed", 
+      {
+        error: "Search failed",
         message: error?.message || "An unexpected error occurred",
         details: process.env.NODE_ENV === 'development' ? error?.stack : undefined
       },
