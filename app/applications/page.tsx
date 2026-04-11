@@ -125,7 +125,6 @@ export default function ApplicationsPage() {
       setCopied(label);
       setTimeout(() => setCopied(null), 2000);
     } catch {
-      // Fallback
       const ta = document.createElement("textarea");
       ta.value = text;
       document.body.appendChild(ta);
@@ -135,6 +134,34 @@ export default function ApplicationsPage() {
       setCopied(label);
       setTimeout(() => setCopied(null), 2000);
     }
+  }
+
+  function downloadAsTxt(text: string, filename: string) {
+    const blob = new Blob([text], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function downloadAsPDF(text: string, title: string, company: string) {
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.write(`<!DOCTYPE html>
+<html><head><title>${title} - ${company}</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; max-width: 700px; margin: 40px auto; padding: 20px; color: #1a1a2e; line-height: 1.6; font-size: 14px; }
+  h1 { font-size: 18px; border-bottom: 2px solid #6c5ce7; padding-bottom: 8px; margin-bottom: 16px; }
+  pre { white-space: pre-wrap; word-wrap: break-word; font-family: inherit; }
+  @media print { body { margin: 0; padding: 20px; } }
+</style></head><body>
+<h1>${title} — ${company}</h1>
+<pre>${text.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+<script>window.print();</script>
+</body></html>`);
+    w.document.close();
   }
 
   if (isPending) {
@@ -350,15 +377,35 @@ export default function ApplicationsPage() {
                     <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
                       Tailored Resume
                     </h3>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        copyToClipboard(viewJob.tailored_resume!, "Resume")
-                      }
-                    >
-                      {copied === "Resume" ? "✓ Copied!" : "📋 Copy Resume"}
-                    </Button>
+                    <div className="flex gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          copyToClipboard(viewJob.tailored_resume!, "Resume")
+                        }
+                      >
+                        {copied === "Resume" ? "✓ Copied!" : "📋 Copy"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          downloadAsPDF(viewJob.tailored_resume!, viewJob.title, viewJob.company)
+                        }
+                      >
+                        📥 PDF
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          downloadAsTxt(viewJob.tailored_resume!, `Resume_${viewJob.company.replace(/\s+/g, "_")}.txt`)
+                        }
+                      >
+                        📄 TXT
+                      </Button>
+                    </div>
                   </div>
                   <pre className="whitespace-pre-wrap text-sm bg-ctp-base rounded-lg p-4 border border-ctp-surface1 overflow-x-auto max-h-96 overflow-y-auto">
                     {viewJob.tailored_resume}
@@ -371,17 +418,35 @@ export default function ApplicationsPage() {
                     <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
                       Cover Letter
                     </h3>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        copyToClipboard(viewJob.cover_letter!, "Cover Letter")
-                      }
-                    >
-                      {copied === "Cover Letter"
-                        ? "✓ Copied!"
-                        : "📋 Copy Cover Letter"}
-                    </Button>
+                    <div className="flex gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          copyToClipboard(viewJob.cover_letter!, "Cover Letter")
+                        }
+                      >
+                        {copied === "Cover Letter" ? "✓ Copied!" : "📋 Copy"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          downloadAsPDF(viewJob.cover_letter!, `Cover Letter - ${viewJob.title}`, viewJob.company)
+                        }
+                      >
+                        📥 PDF
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          downloadAsTxt(viewJob.cover_letter!, `CoverLetter_${viewJob.company.replace(/\s+/g, "_")}.txt`)
+                        }
+                      >
+                        📄 TXT
+                      </Button>
+                    </div>
                   </div>
                   <pre className="whitespace-pre-wrap text-sm bg-ctp-base rounded-lg p-4 border border-ctp-surface1 overflow-x-auto max-h-96 overflow-y-auto">
                     {viewJob.cover_letter}

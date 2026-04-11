@@ -69,8 +69,26 @@ export async function POST(req: NextRequest) {
 
   let jobText = jobDescription || "";
 
-  // Scrape job URL via Apify if provided and no description
-  if (jobUrl && !jobDescription) {
+  // Try to load description from saved scraped_jobs if URL matches
+  if (jobUrl && !jobText) {
+    try {
+      const pool = getPool();
+      const { rows } = await pool.query(
+        `SELECT description, title, company FROM scraped_jobs WHERE user_id = $1 AND url = $2 LIMIT 1`,
+        [session.user.id, jobUrl]
+      );
+      if (rows[0]?.description) {
+        jobText = rows[0].description;
+        // Enrich with title/company context
+        if (rows[0].title) jobText = `Job Title: ${rows[0].title}\nCompany: ${rows[0].company || "Unknown"}\n\n${jobText}`;
+      }
+    } catch (e) {
+      console.error("DB lookup for job description failed:", e);
+    }
+  }
+
+  // Scrape job URL via Apify if still no description
+  if (jobUrl && !jobText) {
     const apifyKey = process.env.APIFY_API_KEY;
     if (apifyKey) {
       jobText = await scrapeJobUrl(jobUrl, apifyKey);
