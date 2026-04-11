@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ApifyClient } from "apify-client";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPool } from "@/lib/db";
@@ -16,51 +15,142 @@ interface ScrapedJob {
   job_type: string;
 }
 
-// Scrape using Apify (LinkedIn Jobs Scraper) — curious_coder~linkedin-jobs-scraper
-// Requires "urls" array input, not position/location params
-async function scrapeWithApify(
-  apiKey: string,
-  role: string,
-  location: string
-): Promise<ScrapedJob[]> {
-  const client = new ApifyClient({ token: apiKey });
-  const allJobs: ScrapedJob[] = [];
-
-  const actorId = "curious_coder~linkedin-jobs-scraper";
-  const loc = location || "United States";
-  const linkedinUrl = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(role)}&location=${encodeURIComponent(loc)}`;
-
+// ─── Apify: exact port of JobBot's run_apify_actor ───────────────────────────
+// JobBot source: app/jobs.py run_apify_actor()
+// Uses run-sync-get-dataset-items to avoid the async polling problem that
+// caused JobBot to disable Apify ("timeout issues").
+async function runApifyActor(actorId: string, inputPayload: object, apiKey: string): Promise<any[]> {
   try {
-    const run = await client.actor(actorId).call({
-      urls: [{ url: linkedinUrl }],
-      maxJobsPerQuery: 25,
+    // run-sync-get-dataset-items: runs actor and returns items in one call
+    const url = `https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?token=${apiKey}&timeout=60&memory=128&format=json&clean=1`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(inputPayload),
+      signal: AbortSignal.timeout(70000),
     });
-
-    const { items } = await client.dataset(run.defaultDatasetId).listItems();
-
-    for (const item of items) {
-      const title = String(item.title || item.jobTitle || "").trim();
-      const url = String(item.url || item.jobUrl || "").trim();
-      if (title && url) {
-        allJobs.push({
-          title: title.substring(0, 200),
-          company: String(item.companyName || item.company || "").substring(0, 100),
-          location: String(item.location || item.jobLocation || loc).substring(0, 100),
-          salary: String(item.salary || "").substring(0, 50),
-          url: url.substring(0, 500),
-          description: String(item.descriptionText || item.description || "").substring(0, 500),
-          job_type: String(item.jobType || "").substring(0, 50),
-        });
-      }
+    if (!res.ok) {
+      console.error(`Apify actor ${actorId} HTTP ${res.status}:`, await res.text().catch(() => ""));
+      return [];
     }
+    return await res.json();
   } catch (e: any) {
-    console.error("Apify scrape failed — actor:", actorId, "| message:", e?.message);
+    console.error(`Apify actor ${actorId} failed:`, e?.message);
+    return [];
   }
-
-  return allJobs;
 }
 
-// Fetch from Remotive public API (no key needed)
+// ─── LinkedIn Jobs Search Scraper ────────────────────────────────────────────
+// Actor: curious_coder/linkedin-jobs-search-scraper
+// Input: {queries: ["role location"], maxPages: 1}
+// Response fields: title/jobTitle, companyName/company, location, salary, employmentType, url/jobUrl, description, postedAt
+async function scrapeApifyLinkedIn(role: string, location: string, apiKey: string): Promise<ScrapedJob[]> {
+  const items = await runApifyActor(
+    "curious_coder/linkedin-jobs-search-scraper",
+    {
+      queries: [`${role} ${location || "United States"}`],
+      maxPages: 1,
+    },
+    apiKey
+  );
+
+  const jobs: ScrapedJob[] = [];
+  for (const item of items) {
+    const title = String(item.title || item.jobTitle || "").trim();
+    const url = String(item.url || item.jobUrl || "").trim();
+    if (!title || !url) continue;
+    jobs.push({
+      title: title.substring(0, 200),
+      company: String(item.companyName || item.company || "").substring(0, 100),
+      location: String(item.location || location || "Remote").substring(0, 100),
+      salary: String(item.salary || "").substring(0, 50),
+      url: url.substring(0, 500),
+      description: String(item.description || "").substring(0, 500),
+      job_type: String(item.employmentType || "").substring(0, 50),
+    });
+  }
+  console.log(`Apify LinkedIn: found ${jobs.length} jobs`);
+  return jobs;
+}
+
+// ─── Glassdoor Jobs Scraper ───────────────────────────────────────────────────
+// Actor: radeance/glassdoor-jobs-scraper
+// Input: {query: "role", location: "location", maxItems: 50}
+// Response fields: jobTitle/title, companyName/company, location, salary, jobType, jobUrl/url, jobDescription, postedAt
+async function scrapeApifyGlassdoor(role: string, location: string, apiKey: string): Promise<ScrapedJob[]> {
+  const items = await runApifyActor(
+    "radeance/glassdoor-jobs-scraper",
+    {
+      query: role,
+      location: location || "United States",
+      maxItems: 50,
+    },
+    apiKey
+  );
+
+  const jobs: ScrapedJob[] = [];
+  for (const item of items) {
+    const title = String(item.jobTitle || item.title || "").trim();
+    const url = String(item.jobUrl || item.url || "").trim();
+    if (!title || !url) continue;
+    jobs.push({
+      title: title.substring(0, 200),
+      company: String(item.companyName || item.company || "").substring(0, 100),
+      location: String(item.location || location || "Remote").substring(0, 100),
+      salary: String(item.salary || "").substring(0, 50),
+      url: url.substring(0, 500),
+      description: String(item.jobDescription || "").substring(0, 500),
+      job_type: String(item.jobType || "").substring(0, 50),
+    });
+  }
+  console.log(`Apify Glassdoor: found ${jobs.length} jobs`);
+  return jobs;
+}
+
+// ─── Google Jobs Scraper ──────────────────────────────────────────────────────
+// Actor: orgupdate/google-jobs-scraper
+// Input: {queries: ["role location"], maxItems: 50}
+// Response fields: title/jobTitle, company/companyName, location, salary, employmentType, url, description, postedAt
+async function scrapeApifyGoogleJobs(role: string, location: string, apiKey: string): Promise<ScrapedJob[]> {
+  const items = await runApifyActor(
+    "orgupdate/google-jobs-scraper",
+    {
+      queries: [`${role} ${location || "United States"}`],
+      maxItems: 50,
+    },
+    apiKey
+  );
+
+  const jobs: ScrapedJob[] = [];
+  for (const item of items) {
+    const title = String(item.title || item.jobTitle || "").trim();
+    const url = String(item.url || "").trim();
+    if (!title || !url) continue;
+    jobs.push({
+      title: title.substring(0, 200),
+      company: String(item.company || item.companyName || "").substring(0, 100),
+      location: String(item.location || location || "Remote").substring(0, 100),
+      salary: String(item.salary || "").substring(0, 50),
+      url: url.substring(0, 500),
+      description: String(item.description || "").substring(0, 500),
+      job_type: String(item.employmentType || "").substring(0, 50),
+    });
+  }
+  console.log(`Apify Google Jobs: found ${jobs.length} jobs`);
+  return jobs;
+}
+
+// Run all three Apify actors concurrently and merge results
+async function scrapeWithApify(apiKey: string, role: string, location: string): Promise<ScrapedJob[]> {
+  const [linkedin, glassdoor, google] = await Promise.all([
+    scrapeApifyLinkedIn(role, location, apiKey),
+    scrapeApifyGlassdoor(role, location, apiKey),
+    scrapeApifyGoogleJobs(role, location, apiKey),
+  ]);
+  return [...linkedin, ...glassdoor, ...google];
+}
+
+// ─── Remotive fallback (free, no key) ────────────────────────────────────────
 // Fields: title, company_name, candidate_required_location, salary, url, job_type, description
 async function scrapeWithRemotive(role: string, location: string): Promise<ScrapedJob[]> {
   const allJobs: ScrapedJob[] = [];
@@ -78,7 +168,6 @@ async function scrapeWithRemotive(role: string, location: string): Promise<Scrap
       const title = String(j.title || "").trim();
       const url = String(j.url || "").trim();
       if (!title || !url) continue;
-      // Client-side filter: if search didn't work, filter by title relevance
       if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
       allJobs.push({
         title: title.substring(0, 200),
@@ -90,64 +179,49 @@ async function scrapeWithRemotive(role: string, location: string): Promise<Scrap
         job_type: String(j.job_type || "").substring(0, 50),
       });
     }
+    console.log(`Remotive: found ${allJobs.length} jobs`);
   } catch (e: any) {
     console.error("Remotive scrape failed:", e?.message);
   }
   return allJobs;
 }
 
-// Fetch from Jobicy public API (no key needed)
+// ─── Jobicy fallback (free, no key) ──────────────────────────────────────────
 // Fields: jobTitle, companyName, jobGeo, salaryMin, salaryMax, salaryCurrency, url, jobType, jobExcerpt
 async function scrapeWithJobicy(role: string, location: string): Promise<ScrapedJob[]> {
   const allJobs: ScrapedJob[] = [];
   try {
     const params = new URLSearchParams({ count: "25" });
-    // Use tag for search (hyphenated)
     if (role) params.set("tag", role.toLowerCase().replace(/\s+/g, "-"));
     const res = await fetch(`https://jobicy.com/api/v2/remote-jobs?${params.toString()}`, {
       signal: AbortSignal.timeout(20000),
     });
     if (!res.ok) throw new Error(`Jobicy HTTP ${res.status}`);
     const data = await res.json();
+
+    // If tag not found, fetch general listings
+    let jobs: any[] = data.jobs || [];
     if (!data.success && data.statusCode && data.statusCode >= 400) {
-      // Tag not found — fetch general listings instead
       const res2 = await fetch("https://jobicy.com/api/v2/remote-jobs?count=25", {
         signal: AbortSignal.timeout(20000),
       });
       if (!res2.ok) throw new Error(`Jobicy fallback HTTP ${res2.status}`);
       const data2 = await res2.json();
-      const jobs: any[] = data2.jobs || [];
-      const roleLower = role.toLowerCase();
-      for (const j of jobs) {
-        const title = String(j.jobTitle || "").trim();
-        const url = String(j.url || "").trim();
-        if (!title || !url) continue;
-        if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
-        const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
-        const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
-        const currency = String(j.salaryCurrency || "USD");
-        const salaryStr = salaryMin > 0 ? `${currency} ${salaryMin.toLocaleString()}${salaryMax > 0 ? ` - ${salaryMax.toLocaleString()}` : "+"}` : "";
-        allJobs.push({
-          title: title.substring(0, 200),
-          company: String(j.companyName || "").substring(0, 100),
-          location: String(j.jobGeo || "Remote").substring(0, 100),
-          salary: salaryStr.substring(0, 50),
-          url: url.substring(0, 500),
-          description: String(j.jobExcerpt || "").substring(0, 500),
-          job_type: Array.isArray(j.jobType) ? j.jobType[0] || "" : String(j.jobType || "").substring(0, 50),
-        });
-      }
-      return allJobs;
+      jobs = data2.jobs || [];
     }
-    const jobs: any[] = data.jobs || [];
+
+    const roleLower = role.toLowerCase();
     for (const j of jobs) {
       const title = String(j.jobTitle || "").trim();
       const url = String(j.url || "").trim();
       if (!title || !url) continue;
+      if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
       const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
       const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
       const currency = String(j.salaryCurrency || "USD");
-      const salaryStr = salaryMin > 0 ? `${currency} ${salaryMin.toLocaleString()}${salaryMax > 0 ? ` - ${salaryMax.toLocaleString()}` : "+"}` : "";
+      const salaryStr = salaryMin > 0
+        ? `${currency} ${salaryMin.toLocaleString()}${salaryMax > 0 ? ` - ${salaryMax.toLocaleString()}` : "+"}`
+        : "";
       allJobs.push({
         title: title.substring(0, 200),
         company: String(j.companyName || "").substring(0, 100),
@@ -158,6 +232,7 @@ async function scrapeWithJobicy(role: string, location: string): Promise<Scraped
         job_type: Array.isArray(j.jobType) ? j.jobType[0] || "" : String(j.jobType || "").substring(0, 50),
       });
     }
+    console.log(`Jobicy: found ${allJobs.length} jobs`);
   } catch (e: any) {
     console.error("Jobicy scrape failed:", e?.message);
   }
@@ -180,17 +255,14 @@ export async function POST(req: NextRequest) {
 
     const loc = location?.trim() || "";
 
-    // Check user's API keys
     const userApifyKey = await getUserApiKey(session.user.id, "apify");
     const serverApifyKey = process.env.APIFY_API_KEY;
 
-    // Check usage for free tier
     const usage = await getUserUsage(session.user.id);
     const hasUserProvidedKey = !!userApifyKey;
     const hasFreeRemaining = hasFreeSearchesRemaining(usage);
     const remainingFree = getRemainingFreeSearches(usage);
 
-    // If no user key and free tier exhausted, require API key
     if (!hasUserProvidedKey && !hasFreeRemaining) {
       return NextResponse.json(
         {
@@ -198,7 +270,7 @@ export async function POST(req: NextRequest) {
           message: "You've used all 5 free searches. Please add your own Apify API key in Settings to continue.",
           freeSearchesUsed: usage.search_count,
           freeSearchesTotal: 5,
-          requiresApiKey: true
+          requiresApiKey: true,
         },
         { status: 403 }
       );
@@ -210,25 +282,29 @@ export async function POST(req: NextRequest) {
 
     // 1. Try user-provided Apify key first
     if (userApifyKey && (scraper === "auto" || scraper === "apify")) {
+      console.log("Trying Apify with user key...");
       allJobs = await scrapeWithApify(userApifyKey, role, loc);
       usedUserKey = true;
       if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // 2. Try server Apify key (for free tier)
+    // 2. Try server Apify key (free tier)
     if (allJobs.length === 0 && serverApifyKey && hasFreeRemaining && (scraper === "auto" || scraper === "apify")) {
+      console.log("Trying Apify with server key...");
       allJobs = await scrapeWithApify(serverApifyKey, role, loc);
       if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // 3. Fall back to Remotive public API
+    // 3. Fall back to Remotive
     if (allJobs.length === 0 && (scraper === "auto" || scraper === "remotive")) {
+      console.log("Falling back to Remotive...");
       allJobs = await scrapeWithRemotive(role, loc);
       if (allJobs.length > 0) usedScraper = "remotive";
     }
 
-    // 4. Fall back to Jobicy public API
+    // 4. Fall back to Jobicy
     if (allJobs.length === 0 && (scraper === "auto" || scraper === "jobicy")) {
+      console.log("Falling back to Jobicy...");
       allJobs = await scrapeWithJobicy(role, loc);
       if (allJobs.length > 0) usedScraper = "jobicy";
     }
@@ -238,7 +314,7 @@ export async function POST(req: NextRequest) {
         {
           error: "No jobs found",
           message: "Could not find any jobs matching your search. Try different keywords or location.",
-          remainingFreeSearches: hasUserProvidedKey ? null : remainingFree
+          remainingFreeSearches: hasUserProvidedKey ? null : remainingFree,
         },
         { status: 404 }
       );
@@ -247,14 +323,14 @@ export async function POST(req: NextRequest) {
     // Deduplicate by URL
     const seen = new Set<string>();
     const uniqueJobs = allJobs.filter((j) => {
-      if (seen.has(j.url)) return false;
+      if (!j.url || seen.has(j.url)) return false;
       seen.add(j.url);
       return true;
     });
 
     const jobs = uniqueJobs.slice(0, 25);
 
-    // Save to DB and trigger tailoring
+    // Save to scraped_jobs table
     const pool = getPool();
     const savedIds: string[] = [];
 
@@ -282,7 +358,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Increment usage count if using free tier
     if (!hasUserProvidedKey) {
       await incrementSearchCount(session.user.id);
     }
@@ -298,16 +373,15 @@ export async function POST(req: NextRequest) {
       usedUserKey,
       scraper: usedScraper || "unknown",
       remainingFreeSearches: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
-      freeTier: !hasUserProvidedKey
+      freeTier: !hasUserProvidedKey,
     });
-
   } catch (error: any) {
     console.error("Search API error:", error);
     return NextResponse.json(
       {
         error: "Search failed",
         message: error?.message || "An unexpected error occurred",
-        details: process.env.NODE_ENV === 'development' ? error?.stack : undefined
+        details: process.env.NODE_ENV === "development" ? error?.stack : undefined,
       },
       { status: 500 }
     );
