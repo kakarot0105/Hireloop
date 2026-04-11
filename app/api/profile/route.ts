@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { Pool } from 'pg'
 import { auth } from '@/lib/auth'
 import { headers } from 'next/headers'
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+import { getPool } from '@/lib/db'
 
 export async function GET(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -11,21 +9,36 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const userId = session.user.id;
-  const { rows } = await pool.query('SELECT resume_text FROM profiles WHERE user_id = $1', [userId]);
-  return NextResponse.json({ resume: rows[0]?.resume_text || '' });
+  const pool = getPool();
+  const { rows } = await pool.query(
+    'SELECT resume_text, target_role, preferred_locations, experience_level, desired_salary, skills FROM profiles WHERE user_id = $1',
+    [userId]
+  );
+  const profile = rows[0] || {};
+  return NextResponse.json({
+    resume: profile.resume_text || '',
+    target_role: profile.target_role || '',
+    preferred_locations: profile.preferred_locations || '',
+    experience_level: profile.experience_level || 'entry',
+    desired_salary: profile.desired_salary || '',
+    skills: profile.skills || '',
+  });
 }
 
 export async function POST(req: NextRequest) {
+  const session = await auth.api.getSession({ headers: await headers() });
   const contentType = req.headers.get('content-type') || ''
+  const pool = getPool();
 
   if (contentType.includes('multipart/form-data')) {
-    // File upload
+    if (!session?.user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const formData = await req.formData()
     const file = formData.get('file') as File | null
-    const userId = formData.get('userId') as string | null
 
-    if (!file || !userId) {
-      return NextResponse.json({ error: 'Missing file or userId' }, { status: 400 })
+    if (!file) {
+      return NextResponse.json({ error: 'Missing file' }, { status: 400 })
     }
 
     const buffer = Buffer.from(await file.arrayBuffer())
@@ -54,17 +67,38 @@ export async function POST(req: NextRequest) {
 
     await pool.query(
       'INSERT INTO profiles (user_id, resume_text) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET resume_text = $2, updated_at = NOW()',
-      [userId, text]
+      [session.user.id, text]
     )
 
     return NextResponse.json({ success: true, length: text.length })
   }
 
-  // JSON body (paste)
-  const { resumeText, userId } = await req.json()
+  // JSON body (paste + preferences)
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const body = await req.json()
   await pool.query(
-    'INSERT INTO profiles (user_id, resume_text) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET resume_text = $2, updated_at = NOW()',
-    [userId, resumeText]
+    `INSERT INTO profiles (user_id, resume_text, target_role, preferred_locations, experience_level, desired_salary, skills)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (user_id) DO UPDATE SET
+       resume_text = $2,
+       target_role = $3,
+       preferred_locations = $4,
+       experience_level = $5,
+       desired_salary = $6,
+       skills = $7,
+       updated_at = NOW()`,
+    [
+      session.user.id,
+      body.resumeText || '',
+      body.targetRole || '',
+      body.preferredLocations || '',
+      body.experienceLevel || 'entry',
+      body.desiredSalary || '',
+      body.skills || '',
+    ]
   )
   return NextResponse.json({ success: true })
 }

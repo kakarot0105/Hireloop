@@ -20,7 +20,7 @@ function calcNextRun(frequency: string, hour: number): Date {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth.api.getSession({ headers: headers() })
+  const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET() {
-  const session = await auth.api.getSession({ headers: headers() })
+  const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }

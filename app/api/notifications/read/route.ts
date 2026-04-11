@@ -4,7 +4,7 @@ import { auth } from '@/lib/auth'
 import { getPool } from '@/lib/db'
 
 export async function POST() {
-  const session = await auth.api.getSession({ headers: headers() })
+  const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }

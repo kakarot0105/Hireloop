@@ -2,10 +2,37 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
-import { getUserAISettings, getUserApiKey } from "@/lib/user-settings";
+import { getUserAISettings } from "@/lib/user-settings";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
+
+const FREE_TAILOR_LIMIT = 999; // TODO: Change to 5 for production
+
+async function getTailorCount(userId: string): Promise<number> {
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `INSERT INTO user_usage (user_id, search_count, cv_generate_count, evaluate_count, tailor_count)
+     VALUES ($1, 0, 0, 0, 0)
+     ON CONFLICT (user_id)
+     DO UPDATE SET updated_at = now()
+     RETURNING tailor_count`,
+    [userId]
+  );
+  return rows[0]?.tailor_count || 0;
+}
+
+async function incrementTailorCount(userId: string): Promise<number> {
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `UPDATE user_usage
+     SET tailor_count = tailor_count + 1, updated_at = now()
+     WHERE user_id = $1
+     RETURNING tailor_count`,
+    [userId]
+  );
+  return rows[0]?.tailor_count || 0;
+}
 
 // POST /api/tailor/[jobId] - Generate tailored resume for a scraped job
 export async function POST(
@@ -22,9 +49,9 @@ export async function POST(
 
   // Get job details
   const { rows: jobRows } = await pool.query(
-    `SELECT sj.*, u.cv_content 
+    `SELECT sj.*, p.resume_text
      FROM scraped_jobs sj
-     LEFT JOIN applications u ON u.user_id = sj.user_id
+     LEFT JOIN profiles p ON p.user_id = sj.user_id
      WHERE sj.id = $1 AND sj.user_id = $2`,
     [jobId, session.user.id]
   );
@@ -35,13 +62,32 @@ export async function POST(
 
   const job = jobRows[0];
 
-  // If no CV content, can't tailor
-  if (!job.cv_content) {
-    return NextResponse.json({ error: "No CV content available" }, { status: 400 });
+  // If no resume uploaded, can't tailor
+  if (!job.resume_text) {
+    return NextResponse.json(
+      { error: "No resume uploaded. Please go to your Profile page and upload your resume first." },
+      { status: 400 }
+    );
   }
 
   // Get user's AI settings
   const userSettings = await getUserAISettings(session.user.id);
+  const hasUserProvidedKey = !!userSettings.apiKey;
+
+  // Freemium check: 5 free tailored resumes via Groq, then require own key
+  if (!hasUserProvidedKey) {
+    const currentCount = await getTailorCount(session.user.id);
+    if (currentCount >= FREE_TAILOR_LIMIT) {
+      return NextResponse.json(
+        {
+          error: "Free tailored resumes exhausted",
+          message: `You've used all ${FREE_TAILOR_LIMIT} free tailored resumes. Please add your own API key in Settings to continue.`,
+          requiresApiKey: true,
+        },
+        { status: 403 }
+      );
+    }
+  }
 
   try {
     let tailoredResume: string;
@@ -53,14 +99,17 @@ Rules:
 - Highlight only relevant experience
 - Keep all information truthful
 - Format resume as clean markdown with: Summary, Experience, Skills, Education
-- Write a compelling cover letter (3-4 paragraphs) explaining why the candidate is a great fit`;
+- Write a compelling cover letter (3-4 paragraphs) explaining why the candidate is a great fit
+
+IMPORTANT: Output the resume first, then after a line "---COVER LETTER---" output the cover letter.`;
 
     const userPrompt = `JOB TITLE: ${job.title}
 COMPANY: ${job.company}
+LOCATION: ${job.location || "Not specified"}
 JOB DESCRIPTION: ${job.description || "Not provided"}
 
-CANDIDATE CV:
-${job.cv_content}`;
+CANDIDATE RESUME:
+${job.resume_text}`;
 
     switch (userSettings.provider) {
       case "openai": {
@@ -77,8 +126,9 @@ ${job.cv_content}`;
           temperature: 0.4,
         });
         const content = completion.choices[0].message.content || "";
-        tailoredResume = content;
-        coverLetter = "";
+        const parts = content.split(/---\s*COVER\s*LETTER\s*---/i);
+        tailoredResume = parts[0]?.trim() || content;
+        coverLetter = parts[1]?.trim() || "";
         break;
       }
 
@@ -94,12 +144,14 @@ ${job.cv_content}`;
           messages: [{ role: "user", content: userPrompt }],
         });
         const content = message.content[0].type === "text" ? message.content[0].text : "";
-        tailoredResume = content;
-        coverLetter = "";
+        const parts = content.split(/---\s*COVER\s*LETTER\s*---/i);
+        tailoredResume = parts[0]?.trim() || content;
+        coverLetter = parts[1]?.trim() || "";
         break;
       }
 
-      default: // groq
+      default: {
+        // groq (default, used for free tier too)
         const groq = new Groq({
           apiKey: userSettings.apiKey || process.env.GROQ_API_KEY || "",
         });
@@ -113,18 +165,25 @@ ${job.cv_content}`;
           temperature: 0.4,
         });
         const content = completion.choices[0].message.content || "";
-        tailoredResume = content;
-        coverLetter = "";
+        const parts = content.split(/---\s*COVER\s*LETTER\s*---/i);
+        tailoredResume = parts[0]?.trim() || content;
+        coverLetter = parts[1]?.trim() || "";
         break;
+      }
     }
 
     // Save tailored content
     await pool.query(
-      `UPDATE scraped_jobs 
+      `UPDATE scraped_jobs
        SET tailored_resume = $1, cover_letter = $2, status = 'tailored', updated_at = now()
        WHERE id = $3`,
       [tailoredResume, coverLetter, jobId]
     );
+
+    // Increment usage count if using free tier
+    if (!hasUserProvidedKey) {
+      await incrementTailorCount(session.user.id);
+    }
 
     // Create notification
     await pool.query(

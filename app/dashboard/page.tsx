@@ -31,13 +31,19 @@ interface ScrapedJob {
   has_tailored_resume: boolean;
 }
 
+interface UsageData {
+  searches: { used: number; limit: number };
+  tailored_resumes: { used: number; limit: number };
+  evaluations: { used: number; limit: number };
+  cv_generations: { used: number; limit: number };
+}
+
 function scoreColor(
   score: string | null
 ): "green" | "yellow" | "peach" | "red" | "default" {
   if (!score) return "default";
   const num = parseFloat(score);
   if (isNaN(num)) {
-    // Letter grade
     const s = score.toUpperCase();
     if (s === "A") return "green";
     if (s === "B") return "yellow";
@@ -70,6 +76,7 @@ export default function DashboardPage() {
   const [scrapedJobs, setScrapedJobs] = useState<ScrapedJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"all" | "scraped">("all");
+  const [usage, setUsage] = useState<UsageData | null>(null);
 
   useEffect(() => {
     if (!isPending && !session) {
@@ -79,14 +86,15 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (session) {
-      fetch("/api/applications")
-        .then((res) => res.json())
-        .then((data) => {
-          setApplications(data.applications || []);
-          setScrapedJobs(data.scrapedJobs || []);
-          setLoading(false);
-        })
-        .catch(() => setLoading(false));
+      Promise.all([
+        fetch("/api/applications").then((r) => r.json()),
+        fetch("/api/usage").then((r) => r.json()).catch(() => null),
+      ]).then(([appData, usageData]) => {
+        setApplications(appData.applications || []);
+        setScrapedJobs(appData.scrapedJobs || []);
+        if (usageData?.usage) setUsage(usageData.usage);
+        setLoading(false);
+      }).catch(() => setLoading(false));
     }
   }, [session]);
 
@@ -108,19 +116,15 @@ export default function DashboardPage() {
   const stats = {
     total: allItems.length,
     scraped: scrapedJobs.length,
-    highMatch: allItems.filter((a) => {
-      if (!a.score) return false;
-      const s = a.score.toUpperCase();
-      return s === "A" || s === "B" || parseFloat(a.score) >= 4.0;
-    }).length,
+    tailored: scrapedJobs.filter((a) => a.has_tailored_resume).length,
     applied: allItems.filter(
       (a) => a.status?.toLowerCase() === "applied"
     ).length,
-    inProgress: allItems.filter(
-      (a) =>
-        a.status?.toLowerCase() === "interview" ||
-        a.status?.toLowerCase() === "offer" ||
-        a.status?.toLowerCase() === "tailored"
+    interview: allItems.filter(
+      (a) => a.status?.toLowerCase() === "interview"
+    ).length,
+    offers: allItems.filter(
+      (a) => a.status?.toLowerCase() === "offer"
     ).length,
   };
 
@@ -140,51 +144,92 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-2xl font-bold">Dashboard</h1>
           <p className="text-ctp-subtext0 mt-1">
-            Track your job applications and evaluations
+            Your job search at a glance
           </p>
         </div>
         <div className="flex gap-2">
           <Link href="/search">
             <Button variant="secondary">Search Jobs</Button>
           </Link>
-          <Link href="/evaluate">
-            <Button>New Evaluation</Button>
+          <Link href="/applications">
+            <Button>View Applications</Button>
           </Link>
         </div>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-8">
         <Card>
           <div className="text-2xl font-bold">{stats.total}</div>
-          <div className="text-sm text-ctp-subtext0">Total</div>
+          <div className="text-sm text-ctp-subtext0">Total Jobs</div>
         </Card>
         <Card>
           <div className="text-2xl font-bold text-ctp-blue">{stats.scraped}</div>
           <div className="text-sm text-ctp-subtext0">From Search</div>
         </Card>
         <Card>
-          <div className="text-2xl font-bold text-ctp-green">
-            {stats.highMatch}
-          </div>
-          <div className="text-sm text-ctp-subtext0">High Match</div>
+          <div className="text-2xl font-bold text-ctp-peach">{stats.tailored}</div>
+          <div className="text-sm text-ctp-subtext0">Resumes Ready</div>
         </Card>
         <Card>
           <div className="text-2xl font-bold text-ctp-mauve">{stats.applied}</div>
           <div className="text-sm text-ctp-subtext0">Applied</div>
         </Card>
         <Card>
-          <div className="text-2xl font-bold text-ctp-peach">
-            {stats.inProgress}
-          </div>
-          <div className="text-sm text-ctp-subtext0">In Progress</div>
+          <div className="text-2xl font-bold text-ctp-blue">{stats.interview}</div>
+          <div className="text-sm text-ctp-subtext0">Interviews</div>
+        </Card>
+        <Card>
+          <div className="text-2xl font-bold text-ctp-green">{stats.offers}</div>
+          <div className="text-sm text-ctp-subtext0">Offers 🎉</div>
         </Card>
       </div>
 
+      {/* Free Tier Usage */}
+      {usage && (
+        <Card className="mb-8">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-semibold text-sm">Free Tier Usage</h2>
+            <Link href="/settings" className="text-xs text-ctp-mauve hover:underline">
+              Add API Keys →
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[
+              { label: "Searches", data: usage.searches },
+              { label: "Tailored Resumes", data: usage.tailored_resumes },
+              { label: "Evaluations", data: usage.evaluations },
+              { label: "CV Generations", data: usage.cv_generations },
+            ].map((item) => {
+              const remaining = item.data.limit - item.data.used;
+              const pct = (item.data.used / item.data.limit) * 100;
+              return (
+                <div key={item.label}>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-ctp-subtext0">{item.label}</span>
+                    <span className={remaining === 0 ? "text-ctp-red font-medium" : "text-ctp-subtext1"}>
+                      {remaining}/{item.data.limit} left
+                    </span>
+                  </div>
+                  <div className="h-1.5 bg-ctp-surface1 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        pct >= 100 ? "bg-ctp-red" : pct >= 60 ? "bg-ctp-peach" : "bg-ctp-green"
+                      }`}
+                      style={{ width: `${Math.min(pct, 100)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       {/* Tabs */}
-      <div className="flex gap-1 mb-6 border-b border-ctp-surface1">
+      <div className="flex gap-1 mb-4 border-b border-ctp-surface1">
         {[
-          { key: "all", label: "All Items", count: stats.total },
+          { key: "all", label: "All Jobs", count: stats.total },
           { key: "scraped", label: "From Search", count: stats.scraped },
         ].map((t) => (
           <button
@@ -213,11 +258,11 @@ export default function DashboardPage() {
               : "No applications yet"}
           </p>
           <div className="flex gap-2 justify-center">
-            <Link href="/search">
-              <Button variant="secondary">Search Jobs</Button>
+            <Link href="/profile">
+              <Button variant="secondary">Upload Resume</Button>
             </Link>
-            <Link href="/evaluate">
-              <Button>Evaluate a Job</Button>
+            <Link href="/search">
+              <Button>Search Jobs</Button>
             </Link>
           </div>
         </Card>
@@ -265,10 +310,10 @@ export default function DashboardPage() {
                 </TableCell>
                 <TableCell>
                   <div className="flex gap-2">
-                    {item.is_scraped && item.has_tailored_resume && (
+                    {item.is_scraped && (
                       <Link href="/applications">
                         <Button variant="secondary" size="sm">
-                          View Resume
+                          {item.has_tailored_resume ? "View Resume" : "View"}
                         </Button>
                       </Link>
                     )}

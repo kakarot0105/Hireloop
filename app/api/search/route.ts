@@ -155,7 +155,7 @@ async function scrapeWithApify(apiKey: string, role: string, location: string): 
 async function scrapeWithRemotive(role: string, location: string): Promise<ScrapedJob[]> {
   const allJobs: ScrapedJob[] = [];
   try {
-    const params = new URLSearchParams({ limit: "25" });
+    const params = new URLSearchParams({ limit: "50" });
     if (role) params.set("search", role);
     const res = await fetch(`https://remotive.com/api/remote-jobs?${params.toString()}`, {
       signal: AbortSignal.timeout(20000),
@@ -163,12 +163,10 @@ async function scrapeWithRemotive(role: string, location: string): Promise<Scrap
     if (!res.ok) throw new Error(`Remotive HTTP ${res.status}`);
     const data = await res.json();
     const jobs: any[] = data.jobs || [];
-    const roleLower = role.toLowerCase();
     for (const j of jobs) {
       const title = String(j.title || "").trim();
       const url = String(j.url || "").trim();
       if (!title || !url) continue;
-      if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
       allJobs.push({
         title: title.substring(0, 200),
         company: String(j.company_name || "").substring(0, 100),
@@ -191,7 +189,7 @@ async function scrapeWithRemotive(role: string, location: string): Promise<Scrap
 async function scrapeWithJobicy(role: string, location: string): Promise<ScrapedJob[]> {
   const allJobs: ScrapedJob[] = [];
   try {
-    const params = new URLSearchParams({ count: "25" });
+    const params = new URLSearchParams({ count: "50" });
     if (role) params.set("tag", role.toLowerCase().replace(/\s+/g, "-"));
     const res = await fetch(`https://jobicy.com/api/v2/remote-jobs?${params.toString()}`, {
       signal: AbortSignal.timeout(20000),
@@ -202,7 +200,7 @@ async function scrapeWithJobicy(role: string, location: string): Promise<Scraped
     // If tag not found, fetch general listings
     let jobs: any[] = data.jobs || [];
     if (!data.success && data.statusCode && data.statusCode >= 400) {
-      const res2 = await fetch("https://jobicy.com/api/v2/remote-jobs?count=25", {
+      const res2 = await fetch("https://jobicy.com/api/v2/remote-jobs?count=50", {
         signal: AbortSignal.timeout(20000),
       });
       if (!res2.ok) throw new Error(`Jobicy fallback HTTP ${res2.status}`);
@@ -210,12 +208,10 @@ async function scrapeWithJobicy(role: string, location: string): Promise<Scraped
       jobs = data2.jobs || [];
     }
 
-    const roleLower = role.toLowerCase();
     for (const j of jobs) {
       const title = String(j.jobTitle || "").trim();
       const url = String(j.url || "").trim();
       if (!title || !url) continue;
-      if (role && !title.toLowerCase().includes(roleLower.split(" ")[0])) continue;
       const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
       const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
       const currency = String(j.salaryCurrency || "USD");
@@ -339,7 +335,7 @@ export async function POST(req: NextRequest) {
         const { rows } = await pool.query(
           `INSERT INTO scraped_jobs (user_id, title, company, location, salary, job_type, url, description)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT DO NOTHING
+           ON CONFLICT (user_id, url) DO NOTHING
            RETURNING id`,
           [
             session.user.id,

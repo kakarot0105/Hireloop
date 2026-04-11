@@ -78,6 +78,7 @@ export function Nav() {
 
   const links = [
     { href: "/dashboard", label: "Dashboard" },
+    { href: "/profile", label: "Profile" },
     { href: "/search", label: "Search" },
     { href: "/applications", label: "Applications" },
     { href: "/settings", label: "Settings" },
@@ -220,9 +221,17 @@ export function Nav() {
                   )}
                 </div>
 
-                <span className="text-sm text-ctp-subtext0 hidden sm:inline max-w-[120px] truncate">
-                  {session.user?.name || session.user?.email || "User"}
-                </span>
+                <Link
+                  href="/profile"
+                  className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-ctp-surface0 transition-colors"
+                >
+                  <span className="w-7 h-7 rounded-full bg-ctp-mauve text-ctp-base flex items-center justify-center text-xs font-bold">
+                    {(session.user?.name || session.user?.email || "U").charAt(0).toUpperCase()}
+                  </span>
+                  <span className="text-sm text-ctp-text hidden sm:inline max-w-[120px] truncate">
+                    {session.user?.name || session.user?.email?.split("@")[0] || "User"}
+                  </span>
+                </Link>
                 <Button
                   variant="ghost"
                   size="sm"

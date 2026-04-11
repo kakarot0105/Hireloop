@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
         const { rows } = await pool.query(
           `INSERT INTO scraped_jobs (user_id, schedule_id, title, company, location, url)
            VALUES ($1,$2,$3,$4,$5,$6)
-           ON CONFLICT DO NOTHING RETURNING id`,
+           ON CONFLICT (user_id, url) DO NOTHING RETURNING id`,
           [sched.user_id, sched.id, job.title, job.company, job.location, job.url]
         )
         if (rows[0]?.id) newJobIds.push(rows[0].id)

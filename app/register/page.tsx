@@ -11,19 +11,19 @@ export default function RegisterPage() {
 
   const signInGitHub = async () => {
     setLoading(true)
-    await authClient.signIn.social({ provider: 'github', callbackURL: '/dashboard' })
+    await authClient.signIn.social({ provider: 'github', callbackURL: '/profile' })
   }
 
   const signInGoogle = async () => {
     setLoading(true)
-    await authClient.signIn.social({ provider: 'google', callbackURL: '/dashboard' })
+    await authClient.signIn.social({ provider: 'google', callbackURL: '/profile' })
   }
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setError('')
-    const res = await authClient.signUp.email({ name, email, password, callbackURL: '/dashboard' })
+    const res = await authClient.signUp.email({ name, email, password, callbackURL: '/profile' })
     if (res.error) { setError(res.error.message || 'Registration failed'); setLoading(false) }
   }
 
