@@ -40,7 +40,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
-          source: ".next,public,package.json,package-lock.json,next.config.mjs,supabase"
+          source: ".next,public,package.json,package-lock.json,next.config.mjs,migrations"
           target: /var/www/hireloop
           rm: false
 
@@ -93,8 +93,8 @@ jobs:
             npm install --omit=dev
 
             # Run database migrations
-            if [ -d "supabase/migrations" ]; then
-              for f in supabase/migrations/*.sql; do
+            if [ -d "migrations" ]; then
+              for f in migrations/*.sql; do
                 [ -f "$f" ] && sudo -u postgres psql -d hireloop -f "$f" 2>/dev/null || true
               done
             fi
