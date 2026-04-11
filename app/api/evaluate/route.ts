@@ -1,13 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
-import FirecrawlApp from "@mendable/firecrawl-js";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
-import { getUserAISettings, getUserApiKey } from "@/lib/user-settings";
+import { getUserAISettings } from "@/lib/user-settings";
 import { getPool } from "@/lib/db";
 import { getUserUsage, incrementEvaluateCount, hasFreeEvaluationsRemaining, getRemainingFreeEvaluations } from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
+
+// Scrape a job URL using Apify's website-content-crawler actor
+async function scrapeJobUrl(jobUrl: string, apifyKey: string): Promise<string> {
+  try {
+    const url = `https://api.apify.com/v2/acts/apify~website-content-crawler/run-sync-get-dataset-items?token=${apifyKey}&timeout=60&memory=256&format=json&clean=1`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        startUrls: [{ url: jobUrl }],
+        maxCrawlDepth: 0,
+        maxCrawlPages: 1,
+      }),
+      signal: AbortSignal.timeout(70000),
+    });
+    if (!res.ok) {
+      console.error(`Apify website-content-crawler HTTP ${res.status}:`, await res.text().catch(() => ""));
+      return "";
+    }
+    const items: any[] = await res.json();
+    const item = items[0];
+    return String(item?.markdown || item?.text || item?.content || "");
+  } catch (e: any) {
+    console.error("Apify scrape error:", e?.message);
+    return "";
+  }
+}
 
 export async function POST(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -18,10 +44,8 @@ export async function POST(req: NextRequest) {
   const { jobUrl, jobDescription, userResume, saveApplication } = await req.json();
   const resumeText = userResume || "";
 
-  // Get user's API keys
+  // Get user's AI settings
   const userSettings = await getUserAISettings(session.user.id);
-  const userFirecrawlKey = await getUserApiKey(session.user.id, "firecrawl");
-  const firecrawlApiKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY;
 
   // Check usage for free tier
   const usage = await getUserUsage(session.user.id);
@@ -32,40 +56,30 @@ export async function POST(req: NextRequest) {
   // If no user key and free tier exhausted, require API key
   if (!hasUserProvidedKey && !hasFreeRemaining) {
     return NextResponse.json(
-      { 
-        error: "Free evaluations exhausted", 
+      {
+        error: "Free evaluations exhausted",
         message: "You've used all 5 free evaluations. Please add your own API key in Settings to continue.",
         freeEvaluationsUsed: usage.evaluate_count,
         freeEvaluationsTotal: 5,
-        requiresApiKey: true
+        requiresApiKey: true,
       },
       { status: 403 }
     );
   }
 
-  if (!firecrawlApiKey && jobUrl) {
-    return NextResponse.json(
-      { error: "Firecrawl API key not configured" },
-      { status: 400 }
-    );
-  }
-
   let jobText = jobDescription || "";
 
-  // Scrape job URL if provided
-  if (jobUrl && !jobDescription && firecrawlApiKey) {
-    try {
-      const firecrawl = new FirecrawlApp({ apiKey: firecrawlApiKey });
-      const result = await firecrawl.scrape(jobUrl, { formats: ["markdown"] });
-      jobText = result.markdown || "";
-    } catch (e) {
-      console.error("Firecrawl error:", e);
+  // Scrape job URL via Apify if provided and no description
+  if (jobUrl && !jobDescription) {
+    const apifyKey = process.env.APIFY_API_KEY;
+    if (apifyKey) {
+      jobText = await scrapeJobUrl(jobUrl, apifyKey);
     }
   }
 
   if (!jobText) {
     return NextResponse.json(
-      { error: "No job description available" },
+      { error: "No job description available. Please paste the job description directly." },
       { status: 400 }
     );
   }
@@ -129,7 +143,7 @@ Return ONLY valid JSON with this structure:
         break;
       }
 
-      default: // groq
+      default: { // groq
         const groq = new Groq({ apiKey: aiApiKey });
         const completion = await groq.chat.completions.create({
           model: userSettings.model || "llama-3.3-70b-versatile",
@@ -153,6 +167,7 @@ Return ONLY valid JSON with this structure:
               recommendation: "Review manually",
             };
         break;
+      }
     }
 
     // Ensure evaluation has all required fields
@@ -194,7 +209,7 @@ Return ONLY valid JSON with this structure:
       ...evaluation,
       usedUserKey: hasUserProvidedKey,
       remainingFreeEvaluations: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
-      freeTier: !hasUserProvidedKey
+      freeTier: !hasUserProvidedKey,
     });
   } catch (error) {
     console.error("Evaluation error:", error);

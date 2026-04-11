@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
-import FirecrawlApp from '@mendable/firecrawl-js'
 import { Resend } from 'resend'
 
 function calcNextRun(frequency: string, hour: number): Date {
@@ -18,25 +17,38 @@ interface ParsedJob {
   url: string
 }
 
-function parseLinkedinJobs(markdown: string, defaultLoc: string): ParsedJob[] {
-  const lines = markdown.split('\n')
-  const jobs: ParsedJob[] = []
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.includes('linkedin.com/jobs/view/') && line.includes('[')) {
-      const titleMatch = line.match(/\[([^\]]+)\]/)
-      const urlMatch = line.match(/\(([^)]+linkedin\.com\/jobs\/view\/[^)]+)\)/)
-      if (titleMatch && urlMatch) {
-        jobs.push({
-          title: titleMatch[1],
-          company: lines[i + 1]?.replace(/^[-*#>\s]+/, '').trim() || '',
-          location: lines[i + 2]?.replace(/^[-*#>\s]+/, '').trim() || defaultLoc,
-          url: urlMatch[1],
-        })
-      }
+async function scrapeLinkedInWithApify(role: string, location: string, apiKey: string): Promise<ParsedJob[]> {
+  try {
+    const url = `https://api.apify.com/v2/acts/curious_coder~linkedin-jobs-search-scraper/run-sync-get-dataset-items?token=${apiKey}&timeout=60&memory=128&format=json&clean=1`
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ queries: [`${role} ${location || 'United States'}`], maxPages: 1 }),
+      signal: AbortSignal.timeout(70000),
+    })
+    if (!res.ok) {
+      console.error(`Apify LinkedIn HTTP ${res.status}:`, await res.text().catch(() => ''))
+      return []
     }
+    const items: any[] = await res.json()
+    const jobs: ParsedJob[] = []
+    for (const item of items) {
+      const title = String(item.title || item.jobTitle || '').trim()
+      const jobUrl = String(item.url || item.jobUrl || '').trim()
+      if (!title || !jobUrl) continue
+      jobs.push({
+        title: title.substring(0, 200),
+        company: String(item.companyName || item.company || '').substring(0, 100),
+        location: String(item.location || location || 'Remote').substring(0, 100),
+        url: jobUrl.substring(0, 500),
+      })
+    }
+    console.log(`Apify LinkedIn (schedule): found ${jobs.length} jobs for "${role}"`)
+    return jobs
+  } catch (e: any) {
+    console.error('Apify LinkedIn schedule scrape failed:', e?.message)
+    return []
   }
-  return jobs
 }
 
 export async function GET(req: NextRequest) {
@@ -57,18 +69,21 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ran: 0 })
   }
 
-  const firecrawl = new FirecrawlApp({ apiKey: process.env.FIRECRAWL_API_KEY! })
+  const apifyKey = process.env.APIFY_API_KEY
   const resendKey = process.env.RESEND_API_KEY
   const resend = resendKey && resendKey !== 're_placeholder' ? new Resend(resendKey) : null
+
+  if (!apifyKey) {
+    console.error('schedule/run: APIFY_API_KEY not configured, skipping all schedules')
+    return NextResponse.json({ ran: 0, total: schedules.length, error: 'APIFY_API_KEY not configured' })
+  }
 
   let ran = 0
 
   for (const sched of schedules) {
     try {
       const loc = sched.location || ''
-      const url = `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(sched.role)}&location=${encodeURIComponent(loc)}`
-      const result = await firecrawl.scrape(url, { formats: ['markdown'] })
-      const jobs = parseLinkedinJobs(result.markdown || '', loc).slice(0, 20)
+      const jobs = (await scrapeLinkedInWithApify(sched.role, loc, apifyKey)).slice(0, 20)
 
       const newJobIds: string[] = []
       for (const job of jobs) {
