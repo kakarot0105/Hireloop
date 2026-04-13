@@ -53,7 +53,7 @@ async function scrapeLinkedInWithApify(role: string, location: string, apiKey: s
 
 export async function GET(req: NextRequest) {
   const cronSecret = req.headers.get('x-cron-secret')
-  if (cronSecret !== 'hireloop_cron_2024') {
+  if (cronSecret !== process.env.CRON_SECRET) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 

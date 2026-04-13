@@ -4,6 +4,7 @@ import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, Card, Badge } from "@/components/ui";
+import CareerOpsPanel from "@/components/career-ops-panel";
 
 interface ScrapedJob {
   id: string;
@@ -69,6 +70,8 @@ export default function ApplicationsPage() {
   const [copied, setCopied] = useState<string | null>(null);
   const [editingNotes, setEditingNotes] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  const [showCareerOps, setShowCareerOps] = useState(false);
+  const [careerOpsJob, setCareerOpsJob] = useState<{ url: string; company: string; title: string } | null>(null);
 
   useEffect(() => {
     if (!isPending && !session) router.push("/");
@@ -297,16 +300,6 @@ export default function ApplicationsPage() {
                     )}
                   </div>
                   <div className="flex gap-2 shrink-0 flex-wrap sm:justify-end items-center w-full sm:w-auto mt-2 sm:mt-0 pt-3 sm:pt-0 border-t border-ctp-surface1 sm:border-0">
-                    {/* Apply Now Button */}
-                    <a
-                      href={job.url}
-                      className="w-full sm:w-auto"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <Button size="sm" className="w-full sm:w-auto">Apply Now ↗</Button>
-                    </a>
-
                     {/* View Resume */}
                     {job.has_tailored && (
                       <Button
@@ -315,9 +308,29 @@ export default function ApplicationsPage() {
                         className="flex-1 sm:flex-none"
                         onClick={() => setViewJob(job)}
                       >
-                        View Resume
+                        Resume
                       </Button>
                     )}
+
+                    {/* Evaluate */}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)}
+                    >
+                      Evaluate
+                    </Button>
+
+                    {/* career-ops */}
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setCareerOpsJob({ url: job.url, company: job.company, title: job.title });
+                        setShowCareerOps(true);
+                      }}
+                    >
+                      ⚡ Apply
+                    </Button>
 
                     {/* Status Dropdown */}
                     <select
@@ -338,6 +351,13 @@ export default function ApplicationsPage() {
           })}
         </div>
       )}
+
+      {/* Career-Ops Panel */}
+      <CareerOpsPanel
+        open={showCareerOps}
+        onClose={() => setShowCareerOps(false)}
+        queuedJob={careerOpsJob}
+      />
 
       {/* Resume Modal */}
       {viewJob && (

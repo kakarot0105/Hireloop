@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import Link from "next/link";
 import { Button, Card, Label, Badge } from "@/components/ui";
+import CareerOpsPanel from "@/components/career-ops-panel";
 
 interface ScrapedJob {
   title: string;
@@ -58,6 +59,10 @@ export default function SearchPage() {
   const [searched, setSearched] = useState(false);
   const [remainingFree, setRemainingFree] = useState<number | null>(null);
   const [isFreeTier, setIsFreeTier] = useState(false);
+
+  // Career-Ops panel
+  const [showCareerOps, setShowCareerOps] = useState(false);
+  const [careerOpsJob, setCareerOpsJob] = useState<{ url: string; company: string; title: string } | null>(null);
 
   // Scheduler modal
   const [showSchedule, setShowSchedule] = useState(false);
@@ -304,16 +309,33 @@ export default function SearchPage() {
               </a>
               <Button
                 size="sm"
+                variant="secondary"
                 onClick={() =>
                   router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)
                 }
               >
                 Evaluate
               </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCareerOpsJob({ url: job.url, company: job.company, title: job.title });
+                  setShowCareerOps(true);
+                }}
+              >
+                ⚡ career-ops
+              </Button>
             </div>
           </Card>
         ))}
       </div>
+
+      {/* Career-Ops Panel */}
+      <CareerOpsPanel
+        open={showCareerOps}
+        onClose={() => setShowCareerOps(false)}
+        queuedJob={careerOpsJob}
+      />
 
       {/* Schedule Modal */}
       {showSchedule && (

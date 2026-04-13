@@ -4,7 +4,7 @@ import crypto from 'crypto'
 const ALGORITHM = 'aes-256-cbc'
 
 function getSecret(): Buffer {
-  const secret = process.env.BETTER_AUTH_SECRET || 'fallback-secret-32-chars-padded!!'
+  const secret = process.env.API_KEY_ENCRYPTION_KEY || process.env.BETTER_AUTH_SECRET || 'fallback-secret-32-chars-padded!!'
   return Buffer.from(secret.padEnd(32).slice(0, 32))
 }
 

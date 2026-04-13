@@ -15,13 +15,83 @@ interface ScrapedJob {
   job_type: string;
 }
 
-// Check if a job is relevant to the search query
+// Country → region/state/city aliases for location matching
+const COUNTRY_ALIASES: Record<string, string[]> = {
+  "united states": ["usa", "us", "u.s.", "united states of america", "alabama","alaska","arizona","arkansas","california","colorado","connecticut","delaware","florida","georgia","hawaii","idaho","illinois","indiana","iowa","kansas","kentucky","louisiana","maine","maryland","massachusetts","michigan","minnesota","mississippi","missouri","montana","nebraska","nevada","new hampshire","new jersey","new mexico","new york","north carolina","north dakota","ohio","oklahoma","oregon","pennsylvania","rhode island","south carolina","south dakota","tennessee","texas","utah","vermont","virginia","washington","west virginia","wisconsin","wyoming","al","ak","az","ar","ca","co","ct","de","fl","ga","hi","id","il","in","ia","ks","ky","la","me","md","ma","mi","mn","ms","mo","mt","ne","nv","nh","nj","nm","ny","nc","nd","oh","ok","or","pa","ri","sc","sd","tn","tx","ut","vt","va","wa","wv","wi","wy"],
+  "united kingdom": ["uk","u.k.","great britain","england","scotland","wales","northern ireland","london","manchester","birmingham","leeds","glasgow","liverpool","edinburgh"],
+  "canada": ["ca","ontario","quebec","british columbia","alberta","manitoba","saskatchewan","nova scotia","toronto","vancouver","montreal","calgary","ottawa"],
+  "germany": ["de","deutschland","berlin","munich","hamburg","frankfurt","cologne","stuttgart","düsseldorf"],
+  "australia": ["au","new south wales","victoria","queensland","western australia","south australia","sydney","melbourne","brisbane","perth","adelaide"],
+  "india": ["in","maharashtra","karnataka","delhi","tamil nadu","telangana","mumbai","bangalore","bengaluru","hyderabad","chennai","pune","new delhi"],
+  "france": ["fr","paris","lyon","marseille","toulouse","bordeaux","île-de-france"],
+  "netherlands": ["nl","amsterdam","rotterdam","the hague","utrecht"],
+  "singapore": ["sg"],
+  "japan": ["jp","tokyo","osaka","kyoto"],
+  "brazil": ["br","são paulo","rio de janeiro","brasília"],
+  "ireland": ["ie","dublin","cork","galway"],
+  "sweden": ["se","stockholm","gothenburg","malmö"],
+  "switzerland": ["ch","zurich","geneva","basel","bern"],
+  "uae": ["united arab emirates","dubai","abu dhabi","sharjah"],
+  "spain": ["es","madrid","barcelona","seville","valencia"],
+  "italy": ["it","rome","milan","naples","turin"],
+  "poland": ["pl","warsaw","krakow","wroclaw","gdansk"],
+};
+
+// Score a job's relevance to the search role (higher = better match)
+function scoreJob(job: ScrapedJob, role: string): number {
+  const roleLower = role.toLowerCase();
+  const keywords = roleLower.split(/\s+/).filter(w => w.length > 2);
+  const title = job.title.toLowerCase();
+  const fullText = `${job.title} ${job.description}`.toLowerCase();
+
+  // Exact phrase match in title — best possible
+  if (title.includes(roleLower)) return 100;
+
+  // All keywords in title
+  if (keywords.every(kw => title.includes(kw))) return 80;
+
+  // Most keywords in title (>= 60%)
+  const titleMatches = keywords.filter(kw => title.includes(kw)).length;
+  if (keywords.length > 0 && titleMatches / keywords.length >= 0.6) return 60 + (titleMatches / keywords.length) * 20;
+
+  // All keywords in full text + at least one in title
+  if (keywords.every(kw => fullText.includes(kw)) && keywords.some(kw => title.includes(kw))) return 40;
+
+  // All keywords in full text
+  if (keywords.every(kw => fullText.includes(kw))) return 20;
+
+  return 0;
+}
+
+// Check if a job is relevant to the search query (score > 0)
 function isRelevantJob(job: ScrapedJob, role: string): boolean {
-  const keywords = role.toLowerCase().split(/\s+/).filter(w => w.length > 2);
-  if (keywords.length === 0) return true;
-  const text = `${job.title} ${job.description} ${job.company}`.toLowerCase();
-  // At least one keyword must match
-  return keywords.some(kw => text.includes(kw));
+  return scoreJob(job, role) > 0;
+}
+
+// Check if a job matches the requested location
+function matchesLocation(job: ScrapedJob, location: string): boolean {
+  if (!location || location.toLowerCase().includes("remote") || location.toLowerCase().includes("any")) return true;
+  const jobLoc = job.location.toLowerCase();
+  const requestedLoc = location.toLowerCase();
+
+  // Always include fully remote jobs
+  if (jobLoc.includes("remote") || jobLoc.includes("anywhere") || jobLoc.includes("worldwide")) return true;
+
+  // Direct match
+  if (jobLoc.includes(requestedLoc) || requestedLoc.includes(jobLoc)) return true;
+
+  // Country alias match — e.g. "United States" matches "New York, NY"
+  const aliases = COUNTRY_ALIASES[requestedLoc] || [];
+  if (aliases.some(alias => jobLoc.includes(alias))) return true;
+
+  // Reverse: check if job location matches any alias of the requested country
+  for (const [country, countryAliases] of Object.entries(COUNTRY_ALIASES)) {
+    if (requestedLoc.includes(country) || country.includes(requestedLoc)) {
+      if (countryAliases.some(alias => jobLoc.includes(alias))) return true;
+    }
+  }
+
+  return false;
 }
 
 // ─── Apify: exact port of JobBot's run_apify_actor ───────────────────────────
@@ -55,7 +125,7 @@ async function runApifyActor(actorId: string, inputPayload: object, apiKey: stri
 // Response fields: title/jobTitle, companyName/company, location, salary, employmentType, url/jobUrl, description, postedAt
 async function scrapeApifyLinkedIn(role: string, location: string, apiKey: string): Promise<ScrapedJob[]> {
   const items = await runApifyActor(
-    "curious_coder/linkedin-jobs-search-scraper",
+    "curious_coder~linkedin-jobs-search-scraper",
     {
       queries: [`${role} ${location || "United States"}`],
       maxPages: 1,
@@ -82,7 +152,6 @@ async function scrapeApifyLinkedIn(role: string, location: string, apiKey: strin
   return jobs;
 }
 
-import { executeTailoring } from "../tailor/[jobId]/route";
 
 // ─── Search Main Route Handler ───────────────────────────────────────────────────
 // Actor: radeance/glassdoor-jobs-scraper
@@ -90,7 +159,7 @@ import { executeTailoring } from "../tailor/[jobId]/route";
 // Response fields: jobTitle/title, companyName/company, location, salary, jobType, jobUrl/url, jobDescription, postedAt
 async function scrapeApifyGlassdoor(role: string, location: string, apiKey: string): Promise<ScrapedJob[]> {
   const items = await runApifyActor(
-    "radeance/glassdoor-jobs-scraper",
+    "radeance~glassdoor-jobs-scraper",
     {
       query: role,
       location: location || "United States",
@@ -124,7 +193,7 @@ async function scrapeApifyGlassdoor(role: string, location: string, apiKey: stri
 // Response fields: title/jobTitle, company/companyName, location, salary, employmentType, url, description, postedAt
 async function scrapeApifyGoogleJobs(role: string, location: string, apiKey: string): Promise<ScrapedJob[]> {
   const items = await runApifyActor(
-    "orgupdate/google-jobs-scraper",
+    "orgupdate~google-jobs-scraper",
     {
       queries: [`${role} ${location || "United States"}`],
       maxItems: 50,
@@ -610,8 +679,45 @@ export async function POST(req: NextRequest) {
     });
 
     // Final relevance filter — only keep jobs matching search keywords
-    const relevantJobs = uniqueJobs.filter(j => isRelevantJob(j, role));
+    let relevantJobs = uniqueJobs.filter(j => isRelevantJob(j, role));
     console.log(`Relevance filter: ${uniqueJobs.length} → ${relevantJobs.length} jobs`);
+
+    // Apply location filter
+    if (loc) {
+      relevantJobs = relevantJobs.filter(j => matchesLocation(j, loc));
+      console.log(`Location filter (${loc}): → ${relevantJobs.length} jobs`);
+    }
+
+    // Apply jobType filter
+    if (jobType && jobType !== "any") {
+      // Map C2C to contract since job boards don't use "C2C" terminology
+      const typeAliases: Record<string, string[]> = {
+        "c2c": ["contract", "contractor", "freelance", "c2c", "corp"],
+        "contract": ["contract", "contractor", "freelance", "c2c", "corp"],
+        "full_time": ["full-time", "full time", "permanent", "fulltime"],
+        "part_time": ["part-time", "part time", "parttime"],
+      };
+      const normalizedType = jobType.toLowerCase().replace("_", " ");
+      const aliases = typeAliases[jobType.toLowerCase()] || [normalizedType];
+      relevantJobs = relevantJobs.filter(j =>
+        !j.job_type || j.job_type.trim() === "" || aliases.some(a => j.job_type.toLowerCase().includes(a))
+      );
+      console.log(`Job type filter (${jobType}): → ${relevantJobs.length} jobs`);
+    }
+
+    // Apply salaryMin filter (only when salary info is available)
+    if (salaryMin && salaryMin > 0) {
+      relevantJobs = relevantJobs.filter(j => {
+        if (!j.salary) return true; // keep jobs with no salary info
+        const nums = j.salary.replace(/[^0-9]/g, " ").trim().split(/\s+/).map(Number).filter(Boolean);
+        if (nums.length === 0) return true;
+        return Math.max(...nums) >= salaryMin;
+      });
+      console.log(`Salary filter (>=${salaryMin}): → ${relevantJobs.length} jobs`);
+    }
+
+    // Sort by relevance score descending
+    relevantJobs.sort((a, b) => scoreJob(b, role) - scoreJob(a, role));
 
     const jobs = relevantJobs.slice(0, 50);
 
@@ -647,10 +753,7 @@ export async function POST(req: NextRequest) {
       await incrementSearchCount(session.user.id);
     }
 
-    // Trigger tailoring non-blocking — directly via DB, not HTTP (avoids auth cookie issue)
-    for (const jobId of savedIds) {
-      executeTailoring(jobId, session.user.id).catch(e => console.error("Background tailor failed:", e));
-    }
+    // Tailoring is on-demand only — user triggers it via career-ops panel when ready to apply
 
     return NextResponse.json({
       jobs,

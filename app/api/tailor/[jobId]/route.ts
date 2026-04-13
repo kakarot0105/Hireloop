@@ -34,8 +34,7 @@ async function incrementTailorCount(userId: string): Promise<number> {
   return rows[0]?.tailor_count || 0;
 }
 
-// POST /api/tailor/[jobId] - Generate tailored resume for a scraped job
-export async function executeTailoring(jobId: string, userId: string) {
+async function executeTailoring(jobId: string, userId: string) {
   const pool = getPool();
 
   // Get job details
@@ -79,16 +78,45 @@ export async function executeTailoring(jobId: string, userId: string) {
     let tailoredResume: string;
     let coverLetter: string;
 
-    const systemPrompt = `You are an expert resume writer. Create a tailored resume and cover letter for this specific job.
-Rules:
-- Mirror keywords from the job description for ATS optimization
-- Highlight only relevant experience
-- Keep all information truthful
-- Format resume as clean markdown with: Summary, Experience, Skills, Education
-- Write a compelling cover letter (3-4 paragraphs) explaining why the candidate is a great fit
-- If the job description is minimal or missing, INFER typical requirements from the job title, company, and industry. Use your knowledge of what such a role typically requires to create relevant resume tailoring.
+    const systemPrompt = `You are a senior technical recruiter and professional resume writer with 15 years of experience helping candidates land jobs at top companies.
 
-IMPORTANT: Output the resume first, then after a line "---COVER LETTER---" output the cover letter.`;
+Your task: rewrite the candidate's resume to be perfectly tailored for the specific job below.
+
+RULES:
+1. Use the EXACT keywords, tools, and phrases from the job description — ATS systems scan for these literally
+2. Reorder and rewrite bullet points to lead with the most relevant experience for THIS role
+3. Quantify achievements wherever possible (%, $, time saved, team size, scale)
+4. Keep the Professional Summary laser-focused on why this person is ideal for THIS specific role and company
+5. Only include skills listed in the job description or directly relevant to it
+6. Never invent experience — only reframe and emphasize what's in the original resume
+7. If the job description is sparse, infer requirements from the job title and company type
+
+OUTPUT FORMAT — use this exact structure:
+# [Candidate Full Name]
+[email] | [phone] | [location] | [linkedin/github if present]
+
+## Professional Summary
+2-3 sentences. Mention the exact job title, company name, and 2-3 specific skills from the job description.
+
+## Experience
+### [Job Title] | [Company] | [Dates]
+- Strong action verb + specific achievement + quantified result
+- (3-5 bullets per role, most relevant to the target job listed first)
+
+## Skills
+Group by category matching the JD (e.g. Languages, Frameworks, Cloud, Tools)
+
+## Education
+[Degree] | [School] | [Year]
+
+---COVER LETTER---
+
+Write a 3-paragraph cover letter:
+- Para 1: Hook — specific reason you want THIS role at THIS company (reference something real about the company/role)
+- Para 2: Your strongest 2-3 relevant achievements with numbers
+- Para 3: Call to action
+
+Sign off as the candidate by name.`;
 
     const jobDesc = job.description && job.description.trim().length > 30
       ? job.description
@@ -115,7 +143,7 @@ ${job.resume_text}`;
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
-          max_tokens: 4096,
+          max_tokens: 8192,
           temperature: 0.4,
         });
         const content = completion.choices[0].message.content || "";
@@ -131,7 +159,7 @@ ${job.resume_text}`;
         });
         const message = await anthropic.messages.create({
           model: userSettings.model || "claude-3-5-sonnet-20241022",
-          max_tokens: 4096,
+          max_tokens: 8192,
           temperature: 0.4,
           system: systemPrompt,
           messages: [{ role: "user", content: userPrompt }],
@@ -154,7 +182,7 @@ ${job.resume_text}`;
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
-          max_tokens: 4096,
+          max_tokens: 8192,
           temperature: 0.4,
         });
         const content = completion.choices[0].message.content || "";
