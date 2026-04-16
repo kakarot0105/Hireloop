@@ -13,7 +13,7 @@ export default function RegisterPage() {
     setLoading(true)
     setError('')
     try {
-      const result = await authClient.signIn.social({ provider, callbackURL: '/profile' })
+      const result = await authClient.signIn.social({ provider, callbackURL: '/dashboard' })
       if (result?.error) {
         console.error('OAuth error:', result.error)
         setError(result.error.message || 'OAuth sign-in failed')
@@ -21,7 +21,7 @@ export default function RegisterPage() {
       }
     } catch (err) {
       console.error('OAuth failed:', err)
-      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=/profile`
+      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=/dashboard`
     }
   }
 
@@ -29,7 +29,7 @@ export default function RegisterPage() {
     e.preventDefault()
     setLoading(true)
     setError('')
-    const res = await authClient.signUp.email({ name, email, password, callbackURL: '/profile' })
+    const res = await authClient.signUp.email({ name, email, password, callbackURL: '/dashboard' })
     if (res.error) { setError(res.error.message || 'Registration failed'); setLoading(false) }
   }
 
