@@ -68,7 +68,11 @@ export const auth = betterAuth({
   },
   plugins,
   trustedOrigins: [
-    process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+    "https://hireloop.cloud",
+    "https://www.hireloop.cloud",
+    "http://localhost:3000",
+    "http://216.250.127.240",
+    ...(process.env.BETTER_AUTH_URL ? [process.env.BETTER_AUTH_URL] : []),
   ],
 });
 

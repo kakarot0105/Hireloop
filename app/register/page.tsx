@@ -9,14 +9,20 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const signInGitHub = async () => {
+  const handleOAuth = async (provider: 'github' | 'google') => {
     setLoading(true)
-    await authClient.signIn.social({ provider: 'github', callbackURL: '/profile' })
-  }
-
-  const signInGoogle = async () => {
-    setLoading(true)
-    await authClient.signIn.social({ provider: 'google', callbackURL: '/profile' })
+    setError('')
+    try {
+      const result = await authClient.signIn.social({ provider, callbackURL: '/profile' })
+      if (result?.error) {
+        console.error('OAuth error:', result.error)
+        setError(result.error.message || 'OAuth sign-in failed')
+        setLoading(false)
+      }
+    } catch (err) {
+      console.error('OAuth failed:', err)
+      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=/profile`
+    }
   }
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -35,11 +41,11 @@ export default function RegisterPage() {
           <p className="text-gray-400 mt-2">Join Hireloop to track your job hunt</p>
         </div>
         <div className="space-y-3">
-          <button onClick={signInGitHub} disabled={loading}
+          <button onClick={() => handleOAuth('github')} disabled={loading}
             className="w-full py-3 rounded-lg bg-gray-800 text-white font-medium hover:bg-gray-700 transition flex items-center justify-center gap-2">
             Sign up with GitHub
           </button>
-          <button onClick={signInGoogle} disabled={loading}
+          <button onClick={() => handleOAuth('google')} disabled={loading}
             className="w-full py-3 rounded-lg bg-purple-600 text-white font-medium hover:bg-purple-700 transition flex items-center justify-center gap-2">
             Sign up with Google
           </button>
