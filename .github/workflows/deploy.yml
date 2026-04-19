@@ -110,7 +110,7 @@ jobs:
               pm2 startup systemd -u root --hp /root | tail -1 | bash || true
             fi
 
-      - name: Configure Nginx
+      - name: Configure Nginx and SSL
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -124,10 +124,16 @@ jobs:
               apt-get install -y nginx
             fi
 
+            # Install certbot if not present
+            if ! command -v certbot &> /dev/null; then
+              apt-get install -y certbot python3-certbot-nginx
+            fi
+
+            # Write initial HTTP-only nginx config (needed for certbot challenge)
             cat > /etc/nginx/sites-available/hireloop << 'NGINXEOF'
             server {
                 listen 80;
-                server_name hireloop.cloud 216.250.127.240;
+                server_name hireloop.cloud;
 
                 client_max_body_size 10M;
 
@@ -148,5 +154,14 @@ jobs:
 
             ln -sf /etc/nginx/sites-available/hireloop /etc/nginx/sites-enabled/hireloop
             rm -f /etc/nginx/sites-enabled/default
+            nginx -t && systemctl reload nginx
 
+            # Obtain or renew SSL certificate (non-interactive)
+            if [ ! -f /etc/letsencrypt/live/hireloop.cloud/fullchain.pem ]; then
+              certbot --nginx -d hireloop.cloud --non-interactive --agree-tos --email ${{ secrets.SSL_EMAIL || 'admin@hireloop.cloud' }} --redirect
+            else
+              certbot renew --quiet
+            fi
+
+            # Certbot auto-configures nginx with SSL, just reload
             nginx -t && systemctl reload nginx
