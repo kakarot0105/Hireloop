@@ -17,6 +17,10 @@ cp .env.example .env
 psql $DATABASE_URL < migrations/001_init.sql
 psql $DATABASE_URL < migrations/002_add_missing_columns.sql
 psql $DATABASE_URL < migrations/003_add_profiles_and_applications.sql
+psql $DATABASE_URL < migrations/004_better_auth.sql
+
+# 3b. career-ops (PDF + autofill)
+npm run setup:career-ops
 
 # 4. Start dev server
 npm run dev

@@ -3,6 +3,7 @@ import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
 import { generateText } from '@/lib/ai'
 import { getCareerOpsPath } from '@/lib/career-ops'
+import { getUserApiKey } from '@/lib/user-settings'
 import fs from 'fs'
 import path from 'path'
 
@@ -13,6 +14,23 @@ function readCareerOpsCv(): string | null {
   } catch { return null }
 }
 
+async function scrapeApplicationPage(jobUrl: string, firecrawlKey: string | null): Promise<string> {
+  if (firecrawlKey && firecrawlKey !== 'fc_xxxx') {
+    const firecrawlModule = await import('@mendable/firecrawl-js')
+    const FirecrawlAppClass = (firecrawlModule as any).default || (firecrawlModule as any).FirecrawlApp
+    const app = new FirecrawlAppClass({ apiKey: firecrawlKey })
+    const result = await (app as any).scrapeUrl(jobUrl, { formats: ['markdown'] })
+    return result?.markdown || result?.content || ''
+  }
+
+  const res = await fetch(jobUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(15000),
+  })
+  const html = await res.text()
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 8000)
+}
+
 export async function POST(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -20,26 +38,12 @@ export async function POST(req: NextRequest) {
   const { jobUrl, jobTitle, company, jobDescription, tailoredResume, profile } = await req.json()
   if (!jobUrl) return NextResponse.json({ error: 'jobUrl is required' }, { status: 400 })
 
-  // Fetch the application page content using Firecrawl or plain fetch
+  // Prefer user's Firecrawl key, then server env, then plain fetch
   let pageContent = ''
   try {
-    const firecrawlKey = process.env.FIRECRAWL_API_KEY
-    if (firecrawlKey && firecrawlKey !== 'fc_xxxx') {
-      const firecrawlModule = await import('@mendable/firecrawl-js')
-      const FirecrawlAppClass = (firecrawlModule as any).default || (firecrawlModule as any).FirecrawlApp
-      const app = new FirecrawlAppClass({ apiKey: firecrawlKey })
-      const result = await (app as any).scrapeUrl(jobUrl, { formats: ['markdown'] })
-      pageContent = result?.markdown || result?.content || ''
-    } else {
-      // Plain fetch fallback
-      const res = await fetch(jobUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(15000),
-      })
-      pageContent = await res.text()
-      // Strip HTML tags for plain text
-      pageContent = pageContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 8000)
-    }
+    const userFirecrawlKey = await getUserApiKey(session.user.id, 'firecrawl')
+    const firecrawlKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY || null
+    pageContent = await scrapeApplicationPage(jobUrl, firecrawlKey)
   } catch (e: any) {
     pageContent = jobDescription || ''
   }

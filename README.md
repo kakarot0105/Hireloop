@@ -24,9 +24,10 @@ cp .env.example .env.local   # or .env
 psql $DATABASE_URL < migrations/001_init.sql
 psql $DATABASE_URL < migrations/002_add_missing_columns.sql
 psql $DATABASE_URL < migrations/003_add_profiles_and_applications.sql
+psql $DATABASE_URL < migrations/004_better_auth.sql
 
 # career-ops (PDF + autofill)
-cd career-ops && npm install && npx playwright install chromium && cd ..
+npm run setup:career-ops
 
 npm run dev
 ```

@@ -15,7 +15,7 @@ export async function GET() {
 
   const pool = getPool();
   const { rows } = await pool.query(
-    `SELECT ai_provider, ai_model, email_notifications, 
+    `SELECT ai_provider, ai_model, email_notifications,
             CASE WHEN ai_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_ai_key,
             CASE WHEN firecrawl_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_firecrawl_key,
             CASE WHEN apify_api_key_encrypted IS NOT NULL THEN true ELSE false END as has_apify_key,
@@ -50,57 +50,62 @@ export async function POST(req: NextRequest) {
 
   const pool = getPool();
 
-  // Build dynamic query
-  const updates: string[] = [];
-  const values: any[] = [];
-  let paramIndex = 1;
+  const columns: string[] = [];
+  const values: unknown[] = [];
 
   if (aiProvider !== undefined) {
-    updates.push(`ai_provider = $${paramIndex++}`);
+    columns.push("ai_provider");
     values.push(aiProvider);
   }
   if (aiModel !== undefined) {
-    updates.push(`ai_model = $${paramIndex++}`);
+    columns.push("ai_model");
     values.push(aiModel);
   }
   if (aiApiKey) {
-    updates.push(`ai_api_key_encrypted = $${paramIndex++}`);
+    columns.push("ai_api_key_encrypted");
     values.push(encrypt(aiApiKey));
   }
   if (firecrawlApiKey) {
-    updates.push(`firecrawl_api_key_encrypted = $${paramIndex++}`);
+    columns.push("firecrawl_api_key_encrypted");
     values.push(encrypt(firecrawlApiKey));
   }
   if (apifyApiKey) {
-    updates.push(`apify_api_key_encrypted = $${paramIndex++}`);
+    columns.push("apify_api_key_encrypted");
     values.push(encrypt(apifyApiKey));
   }
   if (anthropicApiKey) {
-    updates.push(`anthropic_api_key_encrypted = $${paramIndex++}`);
+    columns.push("anthropic_api_key_encrypted");
     values.push(encrypt(anthropicApiKey));
   }
   if (emailNotifications !== undefined) {
-    updates.push(`email_notifications = $${paramIndex++}`);
-    values.push(emailNotifications);
+    columns.push("email_notifications");
+    values.push(Boolean(emailNotifications));
   }
 
-  if (updates.length === 0) {
+  if (columns.length === 0) {
     return NextResponse.json({ success: true });
   }
 
-  // Columns list for INSERT (before adding updated_at)
-  const columns = updates.map((u) => u.split("=")[0].trim());
+  // $1 = user_id; values start at $2. Use EXCLUDED.* so upsert param indexes stay correct.
   const insertPlaceholders = values.map((_, i) => `$${i + 2}`).join(", ");
+  const updateSet = [
+    ...columns.map((col) => `${col} = EXCLUDED.${col}`),
+    "updated_at = now()",
+  ].join(", ");
 
-  updates.push(`updated_at = now()`);
-
-  await pool.query(
-    `INSERT INTO user_settings (user_id, ${columns.join(", ")})
-     VALUES ($1, ${insertPlaceholders})
-     ON CONFLICT (user_id)
-     DO UPDATE SET ${updates.join(", ")}`,
-    [session.user.id, ...values]
-  );
+  try {
+    await pool.query(
+      `INSERT INTO user_settings (user_id, ${columns.join(", ")})
+       VALUES ($1, ${insertPlaceholders})
+       ON CONFLICT (user_id)
+       DO UPDATE SET ${updateSet}`,
+      [session.user.id, ...values]
+    );
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to save settings";
+    console.error("Settings save error:", err);
+    return NextResponse.json({ error: "Failed to save settings", details: message }, { status: 500 });
+  }
 
   return NextResponse.json({ success: true });
 }
