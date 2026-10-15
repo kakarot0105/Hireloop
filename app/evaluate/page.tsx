@@ -84,24 +84,22 @@ function EvaluateForm() {
       setRemainingFree(data.remainingFreeEvaluations ?? null);
       setIsFreeTier(data.freeTier || false);
 
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-
-      if (!reader) {
-        setResult("Error: No response stream");
-        setLoading(false);
-        return;
-      }
-
-      let accumulated = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        accumulated += decoder.decode(value, { stream: true });
-        setResult(accumulated);
-        if (resultRef.current) {
-          resultRef.current.scrollTop = resultRef.current.scrollHeight;
-        }
+      // API returns JSON (not a stream)
+      const formatted = JSON.stringify(
+        {
+          score: data.score,
+          summary: data.summary,
+          pros: data.pros,
+          cons: data.cons,
+          salary: data.salary,
+          recommendation: data.recommendation,
+        },
+        null,
+        2
+      );
+      setResult(formatted);
+      if (resultRef.current) {
+        resultRef.current.scrollTop = resultRef.current.scrollHeight;
       }
     } catch (err) {
       setResult(

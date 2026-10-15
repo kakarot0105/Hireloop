@@ -83,6 +83,7 @@ export function Nav() {
     { href: "/applications", label: "Applications" },
     { href: "/interview-prep", label: "Interview Prep" },
     { href: "/evaluate", label: "Evaluate" },
+    { href: "/cv-generator", label: "CV Generator" },
     { href: "/settings", label: "Settings" },
   ];
 

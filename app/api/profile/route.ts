@@ -79,6 +79,14 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json()
+  // Accept camelCase (UI) and snake_case aliases
+  const resumeText = body.resumeText ?? body.resume_text ?? body.resume ?? ''
+  const targetRole = body.targetRole ?? body.target_role ?? ''
+  const preferredLocations = body.preferredLocations ?? body.preferred_locations ?? ''
+  const experienceLevel = body.experienceLevel ?? body.experience_level ?? 'entry'
+  const desiredSalary = body.desiredSalary ?? body.desired_salary ?? ''
+  const skills = body.skills ?? ''
+
   await pool.query(
     `INSERT INTO profiles (user_id, resume_text, target_role, preferred_locations, experience_level, desired_salary, skills)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -92,12 +100,12 @@ export async function POST(req: NextRequest) {
        updated_at = NOW()`,
     [
       session.user.id,
-      body.resumeText || '',
-      body.targetRole || '',
-      body.preferredLocations || '',
-      body.experienceLevel || 'entry',
-      body.desiredSalary || '',
-      body.skills || '',
+      resumeText,
+      targetRole,
+      preferredLocations,
+      experienceLevel,
+      desiredSalary,
+      skills,
     ]
   )
   return NextResponse.json({ success: true })
