@@ -102,6 +102,22 @@ Return ONLY the JSON, no markdown code blocks.`
     const parsed = JSON.parse(cleaned)
     return NextResponse.json(parsed)
   } catch (err: any) {
+    if (err?.name === 'MissingAIKeyError') {
+      return NextResponse.json({
+        error: 'AI API key not configured',
+        message: err.message,
+        requiresApiKey: true,
+      }, { status: 400 })
+    }
+    const msg = String(err?.message || err || '')
+    if (/api key|unauthorized|invalid.*key|401|403|authentication/i.test(msg)) {
+      return NextResponse.json({
+        error: 'AI provider rejected the API key',
+        message: 'Update your AI API key in Settings and try again.',
+        requiresApiKey: true,
+        details: msg.slice(0, 200),
+      }, { status: 401 })
+    }
     return NextResponse.json({ error: 'Failed to analyze form', details: err.message }, { status: 500 })
   }
 }
