@@ -39,15 +39,14 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json();
-  const {
-    aiProvider,
-    aiModel,
-    aiApiKey,
-    firecrawlApiKey,
-    apifyApiKey,
-    anthropicApiKey,
-    emailNotifications,
-  } = body;
+  // Accept canonical names and legacy aliases from older clients
+  const aiProvider = body.aiProvider ?? body.provider;
+  const aiModel = body.aiModel ?? body.model;
+  const aiApiKey = body.aiApiKey ?? body.apiKey;
+  const firecrawlApiKey = body.firecrawlApiKey;
+  const apifyApiKey = body.apifyApiKey;
+  const anthropicApiKey = body.anthropicApiKey;
+  const emailNotifications = body.emailNotifications;
 
   const pool = getPool();
 

@@ -251,7 +251,7 @@ export function Nav() {
                 </Button>
               </>
             ) : (
-              <Link href="/">
+              <Link href="/login">
                 <Button size="sm">Sign in</Button>
               </Link>
             )}

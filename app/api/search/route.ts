@@ -604,22 +604,19 @@ export async function POST(req: NextRequest) {
     const hasFreeRemaining = hasFreeSearchesRemaining(usage);
     const remainingFree = getRemainingFreeSearches(usage);
 
-    if (!hasUserProvidedKey && !hasFreeRemaining) {
-      return NextResponse.json(
-        {
-          error: "Free searches exhausted",
-          message: "You've used all 5 free searches. Please add your own Apify API key in Settings to continue.",
-          freeSearchesUsed: usage.search_count,
-          freeSearchesTotal: 5,
-          requiresApiKey: true,
-        },
-        { status: 403 }
-      );
-    }
+    // After free tier: still allow keyless free scrapers; only gate server Apify.
+    // Users with their own Apify key keep full access.
+    const allowServerApify = hasFreeRemaining || hasUserProvidedKey;
 
     let allJobs: ScrapedJob[] = [];
     let usedUserKey = false;
     let usedScraper = "";
+    let freeTierNote: string | undefined;
+
+    if (!hasUserProvidedKey && !hasFreeRemaining) {
+      freeTierNote =
+        "Free Apify-backed searches are exhausted. Using free public scrapers. Add your own Apify key in Settings for LinkedIn coverage.";
+    }
 
     // 1. Try user-provided Apify key first
     if (userApifyKey && (scraper === "auto" || scraper === "apify")) {
@@ -629,8 +626,14 @@ export async function POST(req: NextRequest) {
       if (allJobs.length > 0) usedScraper = "apify";
     }
 
-    // 2. Try server Apify key (free tier)
-    if (allJobs.length === 0 && serverApifyKey && hasFreeRemaining && (scraper === "auto" || scraper === "apify")) {
+    // 2. Try server Apify key (free tier only)
+    if (
+      allJobs.length === 0 &&
+      serverApifyKey &&
+      allowServerApify &&
+      hasFreeRemaining &&
+      (scraper === "auto" || scraper === "apify")
+    ) {
       console.log("Trying Apify with server key...");
       allJobs = await scrapeWithApify(serverApifyKey, role, loc);
       if (allJobs.length > 0) usedScraper = "apify";
@@ -761,6 +764,7 @@ export async function POST(req: NextRequest) {
       scraper: usedScraper || "unknown",
       remainingFreeSearches: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
       freeTier: !hasUserProvidedKey,
+      ...(freeTierNote ? { notice: freeTierNote } : {}),
     });
   } catch (error: any) {
     console.error("Search API error:", error);

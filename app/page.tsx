@@ -22,8 +22,8 @@ const FEATURES = [
   },
   {
     icon: "📝",
-    title: "Auto-Tailored Resumes",
-    desc: "Upload your resume once. Every job gets a custom ATS-optimized resume matching keywords and experience.",
+    title: "On-Demand Tailored Resumes",
+    desc: "Upload your resume once. When you're ready to apply, generate an ATS-optimized resume matched to that job.",
     color: "ctp-blue",
   },
   {
@@ -65,8 +65,8 @@ const STEPS = [
   },
   {
     num: "03",
-    title: "Get Tailored Resumes",
-    desc: "Every job gets an AI-tailored resume + cover letter. Keywords matched, experience highlighted, ATS-optimized.",
+    title: "Tailor When You Apply",
+    desc: "Open career-ops on a job you want, generate a tailored resume + cover letter on demand — no wasted tokens.",
   },
   {
     num: "04",
@@ -115,7 +115,7 @@ export default function LandingPage() {
             {/* Badge */}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-ctp-mauve/10 border border-ctp-mauve/20 text-ctp-mauve text-sm font-medium mb-8 animate-fade-in">
               <span className="w-2 h-2 bg-ctp-green rounded-full animate-pulse" />
-              6+ Job Sources • Auto-Tailored Resumes • Free Tier
+              6+ Job Sources • On-Demand Tailored Resumes • Free Tier
             </div>
 
             {/* Main heading */}

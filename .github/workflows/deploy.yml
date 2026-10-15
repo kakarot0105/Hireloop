@@ -80,14 +80,18 @@ jobs:
             BETTER_AUTH_URL=https://hireloop.cloud
             BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}
             DATABASE_URL=postgresql://hireloop:${{ secrets.DB_PASSWORD }}@localhost:5432/hireloop
+            API_KEY_ENCRYPTION_KEY=${{ secrets.API_KEY_ENCRYPTION_KEY }}
             GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
             APIFY_API_KEY=${{ secrets.APIFY_API_KEY }}
+            FIRECRAWL_API_KEY=${{ secrets.FIRECRAWL_API_KEY }}
             GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
             GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
             GITHUB_CLIENT_ID=${{ secrets.GH_CLIENT_ID }}
             GITHUB_CLIENT_SECRET=${{ secrets.GH_CLIENT_SECRET }}
             NEXT_PUBLIC_APP_URL=https://hireloop.cloud
             CRON_SECRET=${{ secrets.CRON_SECRET }}
+            CAREER_OPS_PATH=/var/www/hireloop/career-ops
+            HIRELOOP_FREE_TIER_LIMITS=production
             NODE_ENV=production
             ENVEOF
 
@@ -107,14 +111,6 @@ jobs:
               for f in migrations/*.sql; do
                 [ -f "$f" ] && sudo -u postgres psql -d hireloop -f "$f" 2>/dev/null || true
               done
-            fi
-
-            # Ensure CAREER_OPS_PATH is set in production env
-            if ! grep -q '^CAREER_OPS_PATH=' .env.production.local 2>/dev/null; then
-              echo "CAREER_OPS_PATH=/var/www/hireloop/career-ops" >> .env.production.local
-            fi
-            if ! grep -q '^HIRELOOP_FREE_TIER_LIMITS=' .env.production.local 2>/dev/null; then
-              echo "HIRELOOP_FREE_TIER_LIMITS=production" >> .env.production.local
             fi
 
             # Start or restart with PM2

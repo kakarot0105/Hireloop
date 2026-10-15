@@ -129,11 +129,8 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // Trigger tailoring
-      const baseUrl = process.env.BETTER_AUTH_URL || 'http://localhost:3000'
-      for (const jobId of newJobIds) {
-        fetch(`${baseUrl}/api/tailor/${jobId}`, { method: 'POST' }).catch(() => {})
-      }
+      // Tailoring is on-demand only (career-ops panel) — do not auto-tailor here.
+      // Unauthenticated POST /api/tailor would 401 anyway.
 
       // Update schedule
       const nextRun = calcNextRun(sched.frequency, sched.run_hour)
