@@ -1,12 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
+import { ensureCareerOpsLayout, getCareerOpsPath } from '@/lib/career-ops'
 import fs from 'fs'
 import path from 'path'
-
-function getCareerOpsPath() {
-  return process.env.CAREER_OPS_PATH || path.join(process.cwd(), '..', '..', 'career-ops')
-}
 
 export async function POST(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() })
@@ -16,11 +13,8 @@ export async function POST(req: NextRequest) {
   if (!url) return NextResponse.json({ error: 'URL is required' }, { status: 400 })
 
   const careerOpsPath = getCareerOpsPath()
+  ensureCareerOpsLayout(careerOpsPath)
   const pipelinePath = path.join(careerOpsPath, 'data', 'pipeline.md')
-
-  if (!fs.existsSync(pipelinePath)) {
-    return NextResponse.json({ error: `career-ops pipeline.md not found at ${pipelinePath}` }, { status: 404 })
-  }
 
   const line = `- [ ] ${url} | ${company || 'Unknown'} | ${title || 'Unknown'}`
 

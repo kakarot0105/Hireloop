@@ -1,0 +1,14 @@
+{
+  "name": "hireloop-career-ops",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vendored career-ops helpers for Hireloop (PDF generation + Playwright)",
+  "scripts": {
+    "postinstall": "npx playwright install chromium || true",
+    "generate-pdf": "node generate-pdf.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.51.0"
+  }
+}

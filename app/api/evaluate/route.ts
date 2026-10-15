@@ -3,7 +3,13 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getUserAISettings } from "@/lib/user-settings";
 import { getPool } from "@/lib/db";
-import { getUserUsage, incrementEvaluateCount, hasFreeEvaluationsRemaining, getRemainingFreeEvaluations } from "@/lib/usage";
+import {
+  FREE_LIMITS,
+  getUserUsage,
+  incrementEvaluateCount,
+  hasFreeEvaluationsRemaining,
+  getRemainingFreeEvaluations,
+} from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -72,9 +78,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: "Free evaluations exhausted",
-        message: "You've used all 5 free evaluations. Please add your own API key in Settings to continue.",
+        message: `You've used all ${FREE_LIMITS.evaluations} free evaluations. Please add your own API key in Settings to continue.`,
         freeEvaluationsUsed: usage.evaluate_count,
-        freeEvaluationsTotal: 5,
+        freeEvaluationsTotal: FREE_LIMITS.evaluations,
         requiresApiKey: true,
       },
       { status: 403 }

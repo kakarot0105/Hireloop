@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Install career-ops Playwright
+        run: |
+          cd career-ops
+          npm install --legacy-peer-deps
+          npx playwright install --with-deps chromium
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          BETTER_AUTH_URL: http://localhost:3000
+          BETTER_AUTH_SECRET: ci-test-secret-min-32-characters-long!!
+          API_KEY_ENCRYPTION_KEY: ci-encryption-key-32-chars-xxxx!!
+          DATABASE_URL: postgresql://hireloop:hireloop@localhost:5432/hireloop
+          CAREER_OPS_PATH: ${{ github.workspace }}/career-ops

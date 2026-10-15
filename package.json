@@ -6,11 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "setup:career-ops": "npm install --prefix career-ops --legacy-peer-deps && npx --prefix career-ops playwright install chromium"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.86.1",
     "@mendable/firecrawl-js": "^4.18.1",
+    "@opentelemetry/api": "^1.9.1",
     "apify-client": "^2.12.0",
     "better-auth": "^1.2.7",
     "better-sqlite3": "^12.8.0",

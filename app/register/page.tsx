@@ -1,8 +1,10 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
+import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 
 export default function RegisterPage() {
+  const router = useRouter()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -29,8 +31,25 @@ export default function RegisterPage() {
     e.preventDefault()
     setLoading(true)
     setError('')
-    const res = await authClient.signUp.email({ name, email, password, callbackURL: '/dashboard' })
-    if (res.error) { setError(res.error.message || 'Registration failed'); setLoading(false) }
+    try {
+      const res = await authClient.signUp.email({
+        name,
+        email,
+        password,
+        callbackURL: '/dashboard',
+      })
+      if (res.error) {
+        setError(res.error.message || 'Registration failed')
+        setLoading(false)
+        return
+      }
+      // Prefer client navigation so we don't sit on "Creating account..." if redirect is slow
+      router.push('/dashboard')
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Registration failed')
+      setLoading(false)
+    }
   }
 
   return (
@@ -56,15 +75,15 @@ export default function RegisterPage() {
           <div className="flex-grow border-t border-gray-700"></div>
         </div>
         <form onSubmit={handleRegister} className="space-y-3">
-          <input type="text" placeholder="Full Name" value={name} onChange={e => setName(e.target.value)}
+          <input type="text" placeholder="Full Name" value={name} onChange={e => setName(e.target.value)} required
             className="w-full px-4 py-3 rounded-lg bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-          <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)}
+          <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required
             className="w-full px-4 py-3 rounded-lg bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-          <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)}
+          <input type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8}
             className="w-full px-4 py-3 rounded-lg bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
           {error && <p className="text-red-400 text-sm">{error}</p>}
           <button type="submit" disabled={loading}
-            className="w-full py-3 rounded-lg bg-purple-600 text-white font-medium hover:bg-purple-700 transition">
+            className="w-full py-3 rounded-lg bg-purple-600 text-white font-medium hover:bg-purple-700 transition disabled:opacity-50">
             {loading ? 'Creating account...' : 'Create Account'}
           </button>
         </form>

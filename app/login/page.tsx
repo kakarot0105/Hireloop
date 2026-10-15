@@ -32,12 +32,27 @@ export default function LoginPage() {
     e.preventDefault()
     setLoading(true)
     setError('')
-    if (isLogin) {
-      const res = await authClient.signIn.email({ email, password, callbackURL: '/dashboard' })
-      if (res.error) { setError(res.error.message || 'Sign in failed'); setLoading(false) }
-    } else {
-      const res = await authClient.signUp.email({ email, password, name, callbackURL: '/dashboard' })
-      if (res.error) { setError(res.error.message || 'Sign up failed'); setLoading(false) }
+    try {
+      if (isLogin) {
+        const res = await authClient.signIn.email({ email, password, callbackURL: '/dashboard' })
+        if (res.error) {
+          setError(res.error.message || 'Sign in failed')
+          setLoading(false)
+          return
+        }
+      } else {
+        const res = await authClient.signUp.email({ email, password, name, callbackURL: '/dashboard' })
+        if (res.error) {
+          setError(res.error.message || 'Sign up failed')
+          setLoading(false)
+          return
+        }
+      }
+      router.push('/dashboard')
+      router.refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed')
+      setLoading(false)
     }
   }
 

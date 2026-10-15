@@ -2,18 +2,33 @@ import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
 import { generateText } from '@/lib/ai'
+import { getCareerOpsPath } from '@/lib/career-ops'
+import { getUserApiKey } from '@/lib/user-settings'
 import fs from 'fs'
 import path from 'path'
-
-function getCareerOpsPath() {
-  return process.env.CAREER_OPS_PATH || path.join(process.cwd(), '..', '..', 'career-ops')
-}
 
 function readCareerOpsCv(): string | null {
   try {
     const cvPath = path.join(getCareerOpsPath(), 'cv.md')
     return fs.existsSync(cvPath) ? fs.readFileSync(cvPath, 'utf-8') : null
   } catch { return null }
+}
+
+async function scrapeApplicationPage(jobUrl: string, firecrawlKey: string | null): Promise<string> {
+  if (firecrawlKey && firecrawlKey !== 'fc_xxxx') {
+    const firecrawlModule = await import('@mendable/firecrawl-js')
+    const FirecrawlAppClass = (firecrawlModule as any).default || (firecrawlModule as any).FirecrawlApp
+    const app = new FirecrawlAppClass({ apiKey: firecrawlKey })
+    const result = await (app as any).scrapeUrl(jobUrl, { formats: ['markdown'] })
+    return result?.markdown || result?.content || ''
+  }
+
+  const res = await fetch(jobUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(15000),
+  })
+  const html = await res.text()
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 8000)
 }
 
 export async function POST(req: NextRequest) {
@@ -23,26 +38,12 @@ export async function POST(req: NextRequest) {
   const { jobUrl, jobTitle, company, jobDescription, tailoredResume, profile } = await req.json()
   if (!jobUrl) return NextResponse.json({ error: 'jobUrl is required' }, { status: 400 })
 
-  // Fetch the application page content using Firecrawl or plain fetch
+  // Prefer user's Firecrawl key, then server env, then plain fetch
   let pageContent = ''
   try {
-    const firecrawlKey = process.env.FIRECRAWL_API_KEY
-    if (firecrawlKey && firecrawlKey !== 'fc_xxxx') {
-      const firecrawlModule = await import('@mendable/firecrawl-js')
-      const FirecrawlAppClass = (firecrawlModule as any).default || (firecrawlModule as any).FirecrawlApp
-      const app = new FirecrawlAppClass({ apiKey: firecrawlKey })
-      const result = await (app as any).scrapeUrl(jobUrl, { formats: ['markdown'] })
-      pageContent = result?.markdown || result?.content || ''
-    } else {
-      // Plain fetch fallback
-      const res = await fetch(jobUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(15000),
-      })
-      pageContent = await res.text()
-      // Strip HTML tags for plain text
-      pageContent = pageContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 8000)
-    }
+    const userFirecrawlKey = await getUserApiKey(session.user.id, 'firecrawl')
+    const firecrawlKey = userFirecrawlKey || process.env.FIRECRAWL_API_KEY || null
+    pageContent = await scrapeApplicationPage(jobUrl, firecrawlKey)
   } catch (e: any) {
     pageContent = jobDescription || ''
   }
@@ -101,6 +102,22 @@ Return ONLY the JSON, no markdown code blocks.`
     const parsed = JSON.parse(cleaned)
     return NextResponse.json(parsed)
   } catch (err: any) {
+    if (err?.name === 'MissingAIKeyError') {
+      return NextResponse.json({
+        error: 'AI API key not configured',
+        message: err.message,
+        requiresApiKey: true,
+      }, { status: 400 })
+    }
+    const msg = String(err?.message || err || '')
+    if (/api key|unauthorized|invalid.*key|401|403|authentication/i.test(msg)) {
+      return NextResponse.json({
+        error: 'AI provider rejected the API key',
+        message: 'Update your AI API key in Settings and try again.',
+        requiresApiKey: true,
+        details: msg.slice(0, 200),
+      }, { status: 401 })
+    }
     return NextResponse.json({ error: 'Failed to analyze form', details: err.message }, { status: 500 })
   }
 }

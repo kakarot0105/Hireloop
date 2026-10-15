@@ -81,6 +81,9 @@ export function Nav() {
     { href: "/profile", label: "Profile" },
     { href: "/search", label: "Search" },
     { href: "/applications", label: "Applications" },
+    { href: "/interview-prep", label: "Interview Prep" },
+    { href: "/evaluate", label: "Evaluate" },
+    { href: "/cv-generator", label: "CV Generator" },
     { href: "/settings", label: "Settings" },
   ];
 
@@ -249,7 +252,7 @@ export function Nav() {
                 </Button>
               </>
             ) : (
-              <Link href="/">
+              <Link href="/login">
                 <Button size="sm">Sign in</Button>
               </Link>
             )}

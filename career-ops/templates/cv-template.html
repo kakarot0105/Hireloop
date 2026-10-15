@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{NAME}} — Resume</title>
+  <style>
+    :root {
+      --ink: #1c1917;
+      --muted: #57534e;
+      --rule: #d6d3d1;
+      --accent: #0f766e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: "IBM Plex Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      font-size: 11pt;
+      line-height: 1.45;
+      background: #fff;
+    }
+    .resume {
+      max-width: 8.5in;
+      margin: 0 auto;
+      padding: 0.35in 0.55in;
+    }
+    h1 {
+      font-family: "IBM Plex Serif", Georgia, serif;
+      font-size: 22pt;
+      margin: 0 0 0.15in;
+      color: var(--accent);
+      letter-spacing: -0.02em;
+    }
+    h2.section-title {
+      font-size: 11pt;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      border-bottom: 1.5px solid var(--rule);
+      padding-bottom: 4px;
+      margin: 0.35in 0 0.15in;
+    }
+    h3 {
+      font-size: 11pt;
+      margin: 0.18in 0 0.05in;
+    }
+    p { margin: 0.06in 0; }
+    ul {
+      margin: 0.05in 0 0.12in;
+      padding-left: 1.1em;
+    }
+    li { margin: 0.03in 0; }
+    strong { color: var(--ink); }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Serif:wght@600&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <!-- Resume content is injected by Hireloop generate-pdf route -->
+</body>
+</html>

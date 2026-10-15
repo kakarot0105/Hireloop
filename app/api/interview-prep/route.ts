@@ -3,12 +3,15 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
 import { getUserAISettings } from "@/lib/user-settings";
-import { getUserUsage } from "@/lib/usage";
+import {
+  FREE_LIMITS,
+  getUserUsage,
+  hasFreeInterviewPrepRemaining,
+  incrementInterviewPrepCount,
+} from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-
-const FREE_PREP_LIMIT = 5;
 
 // POST /api/interview-prep - Generate interview prep questions
 export async function POST(req: NextRequest) {
@@ -46,11 +49,11 @@ export async function POST(req: NextRequest) {
 
   if (!hasUserKey) {
     const usage = await getUserUsage(session.user.id);
-    if ((usage.interview_prep_count || 0) >= FREE_PREP_LIMIT) {
+    if (!hasFreeInterviewPrepRemaining(usage)) {
       return NextResponse.json(
         {
           error: "Free interview prep exhausted",
-          message: `You've used all ${FREE_PREP_LIMIT} free interview preps. Add your own API key in Settings to continue.`,
+          message: `You've used all ${FREE_LIMITS.interview_prep} free interview preps. Add your own API key in Settings to continue.`,
           requiresApiKey: true,
         },
         { status: 403 }
@@ -156,11 +159,7 @@ ${job.resume_text || "Not provided"}`;
 
     // Increment usage if free tier
     if (!hasUserKey) {
-      await pool.query(
-        `UPDATE user_usage SET interview_prep_count = COALESCE(interview_prep_count, 0) + 1, updated_at = now()
-         WHERE user_id = $1`,
-        [session.user.id]
-      );
+      await incrementInterviewPrepCount(session.user.id);
     }
 
     return NextResponse.json({ prep, job_title: job.title, company: job.company });

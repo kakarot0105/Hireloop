@@ -49,18 +49,29 @@ export async function getUserAISettings(userId: string): Promise<AISettings> {
   return { provider: 'groq' }
 }
 
+export class MissingAIKeyError extends Error {
+  constructor(message = "AI API key not configured") {
+    super(message)
+    this.name = "MissingAIKeyError"
+  }
+}
+
 export async function getAIClient(userId: string) {
   const settings = await getUserAISettings(userId)
   const provider = settings.provider || 'groq'
-  const apiKey = settings.apiKey
+  const apiKey =
+    settings.apiKey ||
+    (provider === "openai"
+      ? process.env.OPENAI_API_KEY
+      : provider === "anthropic"
+        ? process.env.ANTHROPIC_API_KEY
+        : process.env.GROQ_API_KEY) ||
+    ""
 
-  if (provider === 'groq' || !apiKey) {
-    const { default: Groq } = await import('groq-sdk')
-    return {
-      type: 'groq' as const,
-      client: new Groq({ apiKey: apiKey || process.env.GROQ_API_KEY }),
-      model: settings.model || 'llama-3.3-70b-versatile',
-    }
+  if (!apiKey) {
+    throw new MissingAIKeyError(
+      "Add your AI API key in Settings (or set a server GROQ/OPENAI/ANTHROPIC key)."
+    )
   }
 
   if (provider === 'openai') {
@@ -90,12 +101,12 @@ export async function getAIClient(userId: string) {
     }
   }
 
-  // default groq
+  // default / groq
   const { default: Groq } = await import('groq-sdk')
   return {
     type: 'groq' as const,
-    client: new Groq({ apiKey: process.env.GROQ_API_KEY }),
-    model: 'llama-3.3-70b-versatile',
+    client: new Groq({ apiKey }),
+    model: settings.model || 'llama-3.3-70b-versatile',
   }
 }
 

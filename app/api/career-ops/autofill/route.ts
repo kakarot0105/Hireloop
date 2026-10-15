@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
+import { getCareerOpsPath, resolvePlaywrightEntry } from '@/lib/career-ops'
 import { spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-
-function getCareerOpsPath() {
-  return process.env.CAREER_OPS_PATH || path.join(process.cwd(), '..', '..', 'career-ops')
-}
 
 const AUTOFILL_SCRIPT = `
 const { chromium } = require('playwright');
@@ -195,10 +192,11 @@ export async function POST(req: NextRequest) {
   }
 
   const careerOpsPath = getCareerOpsPath()
-  const playwrightBin = path.join(careerOpsPath, 'node_modules', '.bin', 'playwright')
-  if (!fs.existsSync(playwrightBin)) {
+  const playwrightBin = resolvePlaywrightEntry(careerOpsPath)
+  if (!playwrightBin) {
     return NextResponse.json({
-      error: 'Playwright not found. Run: cd career-ops && npx playwright install chromium'
+      error: 'Playwright not found. Run: cd career-ops && npm install && npx playwright install chromium',
+      careerOpsPath,
     }, { status: 500 })
   }
 

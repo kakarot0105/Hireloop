@@ -3,36 +3,14 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
 import { getUserAISettings } from "@/lib/user-settings";
+import {
+  FREE_LIMITS,
+  getUserUsage,
+  incrementTailorCount,
+} from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-
-const FREE_TAILOR_LIMIT = 999; // TODO: Change to 5 for production
-
-async function getTailorCount(userId: string): Promise<number> {
-  const pool = getPool();
-  const { rows } = await pool.query(
-    `INSERT INTO user_usage (user_id, search_count, cv_generate_count, evaluate_count, tailor_count)
-     VALUES ($1, 0, 0, 0, 0)
-     ON CONFLICT (user_id)
-     DO UPDATE SET updated_at = now()
-     RETURNING tailor_count`,
-    [userId]
-  );
-  return rows[0]?.tailor_count || 0;
-}
-
-async function incrementTailorCount(userId: string): Promise<number> {
-  const pool = getPool();
-  const { rows } = await pool.query(
-    `UPDATE user_usage
-     SET tailor_count = tailor_count + 1, updated_at = now()
-     WHERE user_id = $1
-     RETURNING tailor_count`,
-    [userId]
-  );
-  return rows[0]?.tailor_count || 0;
-}
 
 async function executeTailoring(jobId: string, userId: string) {
   const pool = getPool();
@@ -61,17 +39,37 @@ async function executeTailoring(jobId: string, userId: string) {
   const userSettings = await getUserAISettings(userId);
   const hasUserProvidedKey = !!userSettings.apiKey;
 
-  // Freemium check: 5 free tailored resumes via Groq, then require own key
+  // Freemium check: free tailored resumes via Groq, then require own key
   if (!hasUserProvidedKey) {
-    const currentCount = await getTailorCount(userId);
-    if (currentCount >= FREE_TAILOR_LIMIT) {
+    const usage = await getUserUsage(userId);
+    const currentCount = usage.tailor_count || 0;
+    if (currentCount >= FREE_LIMITS.tailors) {
       return {
         error: "Free tailored resumes exhausted",
-        message: `You've used all ${FREE_TAILOR_LIMIT} free tailored resumes. Please add your own API key in Settings to continue.`,
+        message: `You've used all ${FREE_LIMITS.tailors} free tailored resumes. Please add your own API key in Settings to continue.`,
         requiresApiKey: true,
         status: 403
       };
     }
+  }
+
+  const resolvedApiKey =
+    userSettings.apiKey ||
+    (userSettings.provider === "openai"
+      ? process.env.OPENAI_API_KEY
+      : userSettings.provider === "anthropic"
+        ? process.env.ANTHROPIC_API_KEY
+        : process.env.GROQ_API_KEY) ||
+    "";
+
+  if (!resolvedApiKey) {
+    return {
+      error: "AI API key not configured",
+      message:
+        "Add your AI API key in Settings (or set GROQ_API_KEY on the server) to generate tailored resumes.",
+      requiresApiKey: true,
+      status: 400,
+    };
   }
 
   try {
@@ -135,7 +133,7 @@ ${job.resume_text}`;
     switch (userSettings.provider) {
       case "openai": {
         const openai = new OpenAI({
-          apiKey: userSettings.apiKey || process.env.OPENAI_API_KEY || "",
+          apiKey: resolvedApiKey,
         });
         const completion = await openai.chat.completions.create({
           model: userSettings.model || "gpt-4o-mini",
@@ -155,7 +153,7 @@ ${job.resume_text}`;
 
       case "anthropic": {
         const anthropic = new Anthropic({
-          apiKey: userSettings.apiKey || process.env.ANTHROPIC_API_KEY || "",
+          apiKey: resolvedApiKey,
         });
         const message = await anthropic.messages.create({
           model: userSettings.model || "claude-3-5-sonnet-20241022",
@@ -174,7 +172,7 @@ ${job.resume_text}`;
       default: {
         // groq (default, used for free tier too)
         const groq = new Groq({
-          apiKey: userSettings.apiKey || process.env.GROQ_API_KEY || "",
+          apiKey: resolvedApiKey,
         });
         const completion = await groq.chat.completions.create({
           model: userSettings.model || "llama-3.3-70b-versatile",
@@ -220,7 +218,24 @@ ${job.resume_text}`;
     return { success: true, status: 200 };
   } catch (error: any) {
     console.error(`Tailoring error for job ${jobId}:`, error);
-    return { error: "Failed to tailor resume", status: 500 };
+    const msg = String(error?.message || error || "");
+    const authFailed =
+      /api key|unauthorized|invalid.*key|401|403|authentication/i.test(msg);
+    if (authFailed) {
+      return {
+        error: "AI provider rejected the API key",
+        message:
+          "Your AI API key looks invalid or expired. Update it in Settings and try again.",
+        requiresApiKey: true,
+        details: msg.slice(0, 200),
+        status: 401,
+      };
+    }
+    return {
+      error: "Failed to tailor resume",
+      message: msg.slice(0, 300) || "Unexpected tailoring error",
+      status: 500,
+    };
   }
 }
 

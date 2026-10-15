@@ -17,6 +17,10 @@ cp .env.example .env
 psql $DATABASE_URL < migrations/001_init.sql
 psql $DATABASE_URL < migrations/002_add_missing_columns.sql
 psql $DATABASE_URL < migrations/003_add_profiles_and_applications.sql
+psql $DATABASE_URL < migrations/004_better_auth.sql
+
+# 3b. career-ops (PDF + autofill)
+npm run setup:career-ops
 
 # 4. Start dev server
 npm run dev
@@ -44,8 +48,11 @@ ANTHROPIC_API_KEY=sk-ant-...
 FIRECRAWL_API_KEY=fc_...
 RESEND_API_KEY=re_...
 
-# career-ops integration (path to the career-ops project)
+# career-ops integration (defaults to ./career-ops in this repo)
 CAREER_OPS_PATH=/absolute/path/to/career-ops
+
+# Free tier: unset = testing limits (999). production = live caps of 5.
+# HIRELOOP_FREE_TIER_LIMITS=production
 ```
 
 ---
@@ -165,7 +172,7 @@ Register → Upload Resume (Profile) → Search Jobs
 
 ## career-ops Integration
 
-career-ops is a separate project at `CAREER_OPS_PATH` (default: `../../career-ops` relative to Hireloop).
+career-ops ships vendored under `./career-ops` (or set `CAREER_OPS_PATH` to an external checkout; legacy fallback: `../../career-ops`).
 
 ### What career-ops provides
 - `generate-pdf.mjs` — Playwright script that renders HTML → PDF
@@ -207,7 +214,7 @@ career-ops is a separate project at `CAREER_OPS_PATH` (default: `../../career-op
 
 After free tier exhausted → user must add their own API key in Settings.
 
-**⚠️ TESTING MODE:** Limits are currently set to 999. Change to 5 before production in `lib/usage.ts` and `app/api/tailor/[jobId]/route.ts`.
+**⚠️ TESTING MODE:** Limits default to 999. Set `HIRELOOP_FREE_TIER_LIMITS=production` to enforce caps of 5 (single source of truth in `lib/usage.ts`).
 
 ---
 
