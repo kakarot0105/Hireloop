@@ -2,12 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
 import { generateText } from '@/lib/ai'
+import { getCareerOpsPath } from '@/lib/career-ops'
 import fs from 'fs'
 import path from 'path'
-
-function getCareerOpsPath() {
-  return process.env.CAREER_OPS_PATH || path.join(process.cwd(), '..', '..', 'career-ops')
-}
 
 function readCareerOpsCv(): string | null {
   try {

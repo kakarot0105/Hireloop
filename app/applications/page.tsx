@@ -202,11 +202,20 @@ export default function ApplicationsPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold">Applications</h1>
-        <p className="text-ctp-subtext0 mt-1">
-          Your scraped jobs with tailored resumes — copy, apply, and track
-        </p>
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Applications</h1>
+          <p className="text-ctp-subtext0 mt-1">
+            Your scraped jobs with tailored resumes — copy, apply, and track
+          </p>
+        </div>
+        {jobs.length > 0 && (
+          <a href="/api/applications/export">
+            <Button size="sm" variant="secondary">
+              Export CSV
+            </Button>
+          </a>
+        )}
       </div>
 
       {/* Copied Toast */}
@@ -319,6 +328,17 @@ export default function ApplicationsPage() {
                       onClick={() => router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)}
                     >
                       Evaluate
+                    </Button>
+
+                    {/* Interview Prep */}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        router.push(`/interview-prep?jobId=${encodeURIComponent(job.id)}`)
+                      }
+                    >
+                      Prep
                     </Button>
 
                     {/* career-ops */}

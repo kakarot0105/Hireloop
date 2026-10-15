@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "setup:career-ops": "npm install --prefix career-ops --legacy-peer-deps && npx --prefix career-ops playwright install chromium"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.86.1",

@@ -43,4 +43,12 @@ Thumbs.db
 .vscode/
 .idea/
 
+# career-ops runtime artifacts
+career-ops/node_modules/
+career-ops/output/*.pdf
+career-ops/output/*.html
+!career-ops/output/.gitkeep
+career-ops/reports/*.md
+!career-ops/reports/.gitkeep
+
 

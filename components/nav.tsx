@@ -81,6 +81,8 @@ export function Nav() {
     { href: "/profile", label: "Profile" },
     { href: "/search", label: "Search" },
     { href: "/applications", label: "Applications" },
+    { href: "/interview-prep", label: "Interview Prep" },
+    { href: "/evaluate", label: "Evaluate" },
     { href: "/settings", label: "Settings" },
   ];
 

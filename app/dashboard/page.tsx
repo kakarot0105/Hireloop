@@ -36,6 +36,7 @@ interface UsageData {
   tailored_resumes: { used: number; limit: number };
   evaluations: { used: number; limit: number };
   cv_generations: { used: number; limit: number };
+  interview_prep?: { used: number; limit: number };
 }
 
 function scoreColor(
@@ -151,6 +152,9 @@ export default function DashboardPage() {
           <Link href="/search" className="flex-1 sm:flex-none">
             <Button variant="secondary" className="w-full">Search Jobs</Button>
           </Link>
+          <Link href="/interview-prep" className="flex-1 sm:flex-none">
+            <Button variant="secondary" className="w-full">Interview Prep</Button>
+          </Link>
           <Link href="/applications" className="flex-1 sm:flex-none">
             <Button className="w-full">View Applications</Button>
           </Link>
@@ -194,12 +198,15 @@ export default function DashboardPage() {
               Add API Keys →
             </Link>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             {[
               { label: "Searches", data: usage.searches },
               { label: "Tailored Resumes", data: usage.tailored_resumes },
               { label: "Evaluations", data: usage.evaluations },
               { label: "CV Generations", data: usage.cv_generations },
+              ...(usage.interview_prep
+                ? [{ label: "Interview Prep", data: usage.interview_prep }]
+                : []),
             ].map((item) => {
               const remaining = item.data.limit - item.data.used;
               const pct = (item.data.used / item.data.limit) * 100;

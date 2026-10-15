@@ -40,7 +40,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
-          source: ".next,public,package.json,package-lock.json,next.config.mjs,migrations"
+          source: ".next,public,package.json,package-lock.json,next.config.mjs,migrations,career-ops"
           target: /var/www/hireloop
           rm: false
 
@@ -92,13 +92,29 @@ jobs:
             ENVEOF
 
             # Install production dependencies
-            npm install --omit=dev
+            npm install --omit=dev --legacy-peer-deps
+
+            # Install vendored career-ops (PDF + autofill)
+            if [ -d "career-ops" ]; then
+              cd career-ops
+              npm install --omit=dev --legacy-peer-deps
+              npx playwright install chromium || true
+              cd ..
+            fi
 
             # Run database migrations
             if [ -d "migrations" ]; then
               for f in migrations/*.sql; do
                 [ -f "$f" ] && sudo -u postgres psql -d hireloop -f "$f" 2>/dev/null || true
               done
+            fi
+
+            # Ensure CAREER_OPS_PATH is set in production env
+            if ! grep -q '^CAREER_OPS_PATH=' .env.production.local 2>/dev/null; then
+              echo "CAREER_OPS_PATH=/var/www/hireloop/career-ops" >> .env.production.local
+            fi
+            if ! grep -q '^HIRELOOP_FREE_TIER_LIMITS=' .env.production.local 2>/dev/null; then
+              echo "HIRELOOP_FREE_TIER_LIMITS=production" >> .env.production.local
             fi
 
             # Start or restart with PM2

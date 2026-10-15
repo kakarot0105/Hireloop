@@ -3,36 +3,14 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
 import { getUserAISettings } from "@/lib/user-settings";
+import {
+  FREE_LIMITS,
+  getUserUsage,
+  incrementTailorCount,
+} from "@/lib/usage";
 import Groq from "groq-sdk";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
-
-const FREE_TAILOR_LIMIT = 999; // TODO: Change to 5 for production
-
-async function getTailorCount(userId: string): Promise<number> {
-  const pool = getPool();
-  const { rows } = await pool.query(
-    `INSERT INTO user_usage (user_id, search_count, cv_generate_count, evaluate_count, tailor_count)
-     VALUES ($1, 0, 0, 0, 0)
-     ON CONFLICT (user_id)
-     DO UPDATE SET updated_at = now()
-     RETURNING tailor_count`,
-    [userId]
-  );
-  return rows[0]?.tailor_count || 0;
-}
-
-async function incrementTailorCount(userId: string): Promise<number> {
-  const pool = getPool();
-  const { rows } = await pool.query(
-    `UPDATE user_usage
-     SET tailor_count = tailor_count + 1, updated_at = now()
-     WHERE user_id = $1
-     RETURNING tailor_count`,
-    [userId]
-  );
-  return rows[0]?.tailor_count || 0;
-}
 
 async function executeTailoring(jobId: string, userId: string) {
   const pool = getPool();
@@ -61,13 +39,14 @@ async function executeTailoring(jobId: string, userId: string) {
   const userSettings = await getUserAISettings(userId);
   const hasUserProvidedKey = !!userSettings.apiKey;
 
-  // Freemium check: 5 free tailored resumes via Groq, then require own key
+  // Freemium check: free tailored resumes via Groq, then require own key
   if (!hasUserProvidedKey) {
-    const currentCount = await getTailorCount(userId);
-    if (currentCount >= FREE_TAILOR_LIMIT) {
+    const usage = await getUserUsage(userId);
+    const currentCount = usage.tailor_count || 0;
+    if (currentCount >= FREE_LIMITS.tailors) {
       return {
         error: "Free tailored resumes exhausted",
-        message: `You've used all ${FREE_TAILOR_LIMIT} free tailored resumes. Please add your own API key in Settings to continue.`,
+        message: `You've used all ${FREE_LIMITS.tailors} free tailored resumes. Please add your own API key in Settings to continue.`,
         requiresApiKey: true,
         status: 403
       };

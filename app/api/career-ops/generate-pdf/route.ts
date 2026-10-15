@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 import { auth } from '@/lib/auth'
+import { ensureCareerOpsLayout, getCareerOpsPath } from '@/lib/career-ops'
 import fs from 'fs'
 import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 
 const execFileAsync = promisify(execFile)
-
-function getCareerOpsPath() {
-  return process.env.CAREER_OPS_PATH || path.join(process.cwd(), '..', '..', 'career-ops')
-}
 
 // Render resume markdown into career-ops HTML template
 function renderResumeToHtml(resumeText: string, name: string, template: string): string {
@@ -61,18 +58,23 @@ export async function POST(req: NextRequest) {
   if (!resumeText) return NextResponse.json({ error: 'resumeText is required' }, { status: 400 })
 
   const careerOpsPath = getCareerOpsPath()
+  ensureCareerOpsLayout(careerOpsPath)
   const templatePath = path.join(careerOpsPath, 'templates', 'cv-template.html')
   const generateScript = path.join(careerOpsPath, 'generate-pdf.mjs')
   const outputDir = path.join(careerOpsPath, 'output')
 
   if (!fs.existsSync(templatePath)) {
-    return NextResponse.json({ error: 'career-ops template not found' }, { status: 404 })
+    return NextResponse.json({
+      error: 'career-ops template not found',
+      hint: `Expected ${templatePath}. Set CAREER_OPS_PATH or use the vendored ./career-ops package.`,
+    }, { status: 404 })
   }
   if (!fs.existsSync(generateScript)) {
-    return NextResponse.json({ error: 'career-ops generate-pdf.mjs not found' }, { status: 404 })
+    return NextResponse.json({
+      error: 'career-ops generate-pdf.mjs not found',
+      hint: `Expected ${generateScript}`,
+    }, { status: 404 })
   }
-
-  fs.mkdirSync(outputDir, { recursive: true })
 
   const template = fs.readFileSync(templatePath, 'utf-8')
   const name = session.user.name || 'Candidate'

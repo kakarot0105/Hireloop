@@ -1,12 +1,9 @@
 import { NextRequest } from 'next/server'
+import { ensureCareerOpsLayout, getCareerOpsPath } from '@/lib/career-ops'
 import fs from 'fs'
 import path from 'path'
 
 export const dynamic = 'force-dynamic'
-
-function getCareerOpsPath() {
-  return process.env.CAREER_OPS_PATH || path.join(process.cwd(), '..', '..', 'career-ops')
-}
 
 function getRecentReports(reportsDir: string): object[] {
   if (!fs.existsSync(reportsDir)) return []
@@ -49,6 +46,7 @@ function getRecentPdfs(outputDir: string): object[] {
 
 export async function GET(req: NextRequest) {
   const careerOpsPath = getCareerOpsPath()
+  ensureCareerOpsLayout(careerOpsPath)
   const reportsDir = path.join(careerOpsPath, 'reports')
   const outputDir = path.join(careerOpsPath, 'output')
 
