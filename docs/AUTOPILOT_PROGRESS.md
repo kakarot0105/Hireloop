@@ -14,9 +14,9 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 | 4 Automatic submit | done |
 | 5 Onboarding, keys, dashboard, email | done |
 | 6 Landing page | done |
-| 7 Rust job-fetching service (optional) | not started |
+| 7 Rust job-fetching service (optional) | not attempted (no Rust toolchain) |
 
-Finished: no.
+Finished: yes. Final report: `docs/AUTOPILOT_REPORT.md`.
 
 ## Phase 0: setup (done)
 
@@ -183,31 +183,20 @@ Checked:
 Unverified: Safari and Firefox, real-device frame rate, the signed-in
 redirect with a real session.
 
-## Work in the tree that is not committed yet
+## Review fixes (commit `c64e1f3`)
 
-Phases 1, 2, 3, the form-filling half of 4, and 6 are being built at the same
-time on separate files, and will be committed one phase at a time, in order,
-each only after its own checks pass. If a later pass finds these files
-uncommitted, they are unfinished work from this list, not stray files:
+Independent reviews of Phases 1-3 finished after the build. Fixed: the
+truthfulness gate now rejects any tool or proper name the base resume lacks
+(it used to check only a built-in skill list and job keywords), and numbers
+written as words; expired job-board cache entries are dropped; custom AI
+URLs also block `fec0::/10`. 211 unit tests and 8 database tests pass,
+`npx tsc --noEmit` clean, `npm run build` exit 0.
 
-- Phase 1: `lib/ai-providers.ts`, `lib/ai-router.ts`, `lib/ai-router-db.ts`,
-  `tests/ai-router.test.ts`, `tests/integration/ai-router-db.itest.ts`.
-- Phase 2: `lib/ats.ts`, `lib/tailor.ts`, `tests/ats.test.ts`,
-  `tests/tailor.test.ts`, `tests/fixtures/ats/`.
-- Phase 3: `lib/job-sources.ts`, `tests/job-sources.test.ts`,
-  `tests/fixtures/feeds/`, `app/api/autopilot/boards/route.ts`,
-  `migrations/006_autopilot_boards_seed.sql`. Built; waiting for review and
-  for Phases 1 and 2 to be committed first.
-- Phase 4 (part): `lib/resume-pdf.ts` and the slimmed
-  `app/api/career-ops/generate-pdf/route.ts` (done, tests pass),
-  `lib/form-fill.ts`, `lib/auto-submit.ts`, `career-ops/auto-submit.cjs`,
-  `tests/form-fill.test.ts`, `tests/auto-submit.test.ts`,
-  `tests/fixtures/forms/`. Still to do: `lib/autopilot.ts`, the run route and
-  the cron line.
-- Phase 6: built in a scratch checkout outside the repo
-  (`components/hero-scene.tsx`, `app/page.tsx`); copied in when it passes.
-- Shared: `tests/helpers/` (lets integration tests load `@/` imports in plain
-  Node) and the `test:integration` script in `package.json`.
+## Phase 7: Rust job-fetching service (not attempted)
+
+Optional. No Rust toolchain (`cargo`, `rustc`) on this machine, and installing
+one unattended was not done. The golden files in `tests/fixtures/feeds/` are
+ready for a later port.
 
 ## Decisions taken so far (also going into the final report)
 
