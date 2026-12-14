@@ -8,7 +8,7 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 | Phase | Status |
 |---|---|
 | 0 Setup | done |
-| 1 AI router | in progress |
+| 1 AI router | done |
 | 2 ATS engine | in progress |
 | 3 Job sources | in progress |
 | 4 Automatic submit | in progress |
@@ -41,6 +41,29 @@ Notes:
 
 Unverified: the CI workflow change (Node 22 plus a test step) has not run on
 GitHub yet; CI only runs on pull requests and on `main`.
+
+## Phase 1: AI router (done)
+
+Files: `lib/ai-providers.ts`, `lib/ai-router.ts` (pure), `lib/ai-router-db.ts`
+(Postgres wiring), `tests/ai-router.test.ts`,
+`tests/integration/ai-router-db.itest.ts`, `tests/helpers/` and the
+`test:integration` script.
+
+Checked:
+- `node --experimental-strip-types --test tests/ai-router.test.ts`: 30 pass.
+  Covers routing order per task, strong-only tasks never using a fast-only
+  source, exhausted and over-limit skipping, the two-free-applications switch,
+  429 classification, cooldowns, SSRF checks on the custom URL, env overrides.
+- `npm run test:integration` against a throwaway Postgres 16: 3 pass (usage
+  upsert, exhausted mark, encrypted key storage, key status never returns the
+  key, router state across the free switch).
+- `npx tsc --noEmit`, `npm run build`, `npm test` (127 tests) pass.
+
+Unverified: every provider base URL, model id and limit (no real keys used;
+all are env-overridable via `AI_BASEURL_<ID>`, `AI_MODEL_STRONG_<ID>`,
+`AI_MODEL_FAST_<ID>`). Gemini model ids are the least certain. Kilo is left
+out (needs an account key). An independent security review was started but cut
+off by a usage limit; it is still to do.
 
 ## Work in the tree that is not committed yet
 
