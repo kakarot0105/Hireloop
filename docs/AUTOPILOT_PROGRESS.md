@@ -13,7 +13,7 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 | 3 Job sources | done |
 | 4 Automatic submit | done |
 | 5 Onboarding, keys, dashboard, email | done |
-| 6 Landing page | in progress |
+| 6 Landing page | done |
 | 7 Rust job-fetching service (optional) | not started |
 
 Finished: no.
@@ -158,6 +158,30 @@ Checked:
 Unverified: real Resend delivery, saving a real provider key, drag-and-drop
 with a real PDF in the browser, "Run now" against a live run. GitHub/Google
 sign-up still lands on `/dashboard` (only email sign-up was changed).
+
+Phase 4 follow-up (commit `8f80126`): an independent safety review found 2
+high and 4 medium issues (private-address requests possible on live runs,
+negated sponsorship questions answered backwards, sensitive fields fillable,
+popups, an Apply pre-click that could hit a submit button, auto-submitting
+pages). All fixed with tests; 204 unit tests pass.
+
+## Phase 6: landing page (done)
+
+Files: `components/hero-scene.tsx` (hand-written 3D canvas, no library),
+`app/page.tsx` (now a server component).
+
+Checked:
+- Hero chunk is 7,163 bytes minified (3,587 gzipped), under the 15 kB limit;
+  route `/` First Load JS went from 111 kB to 110 kB.
+- Reduced motion: one still frame, identical one second apart; it switches
+  back to animation when the setting changes.
+- JavaScript off: headline, Start button and all sections render.
+- Pauses off screen. No console errors on desktop, mobile, reduced motion and
+  no-JS runs. Frontend design skill used; only existing `ctp-*` colours.
+- `npx tsc --noEmit`, `npm run build`, `npm test` pass.
+
+Unverified: Safari and Firefox, real-device frame rate, the signed-in
+redirect with a real session.
 
 ## Work in the tree that is not committed yet
 
