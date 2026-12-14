@@ -404,6 +404,7 @@ export function isPrivateAddress(ip: string): boolean {
   if (g.slice(0, 7).every((n) => n === 0) && g[7] === 1) return true // ::1
   if ((g[0] & 0xfe00) === 0xfc00) return true // fc00::/7
   if ((g[0] & 0xffc0) === 0xfe80) return true // fe80::/10
+  if ((g[0] & 0xffc0) === 0xfec0) return true // fec0::/10 (deprecated site-local)
   if ((g[0] & 0xff00) === 0xff00) return true // multicast
   // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible)
   if (g.slice(0, 5).every((n) => n === 0) && (g[5] === 0xffff || g[5] === 0)) {

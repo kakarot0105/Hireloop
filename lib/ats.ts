@@ -152,9 +152,88 @@ const NOISE = new Set(
     "accommodation accommodations range compensation hiring hire hired interview process today us " +
     "build building built design designing develop developing own owning drive driving ensure deliver " +
     "delivering support supporting maintain maintaining collaborate collaborating closely across key core " +
-    "make making take taking get getting need needs needed want like day-to-day fun first second rest"
+    "make making take taking get getting need needs needed want like day-to-day fun first second rest " +
+    "director directors analyst analysts coordinator coordinators architect architects head heads"
   ).split(" "),
 );
+
+// Ordinary English that starts resume bullets and job-post lines (verbs,
+// adjectives, section and role words). A capitalised word at a sentence start
+// is a skill candidate only if it is not one of these. Stored as base forms;
+// isCommonWord also tries simple inflections ("Designed" -> "design").
+const COMMON_WORDS = new Set(
+  (
+    // verbs
+    "achieve add administer advise align analyze analyse architect assess assist automate balance boost build " +
+    "built calculate champion clean coach collaborate communicate complete conduct configure consolidate " +
+    "contribute convert coordinate create cut debug decrease define deliver deploy design detect develop " +
+    "diagnose direct document draft drive drove edit eliminate enable engineer enhance establish evaluate " +
+    "execute expand facilitate fix forecast foster generate grow grew grown guide handle help identify " +
+    "implement improve increase influence initiate innovate install integrate introduce investigate launch " +
+    "lead led leverage maintain manage map mentor merge migrate model modernize modernise monitor motivate " +
+    "move negotiate operate optimize optimise orchestrate organize organise own oversee partner pilot plan " +
+    "prepare present prioritize prioritise produce program promote propose prototype provide publish raise " +
+    "ran run rebuild recruit redesign reduce refactor release remove replace report research resolve " +
+    "restructure review revamp rewrite rewrote roll save scale schedule secure select ship simplify solve " +
+    "spearhead standardize standardise start streamline strengthen structure supervise support test track " +
+    "train transform translate troubleshoot turn tune unify update upgrade use validate write wrote work " +
+    "set made make kept keep took take gave give saw see spoke speak taught teach brought bring sold sell " +
+    "talk write join care love enjoy thrive bring apply learn learned learnt know knew understand consume " +
+    "wire tidy cover partner own shape win won hold held serve served owned " +
+    // adjectives, adverbs and openers
+    "solid strong proven deep hands prior familiarity familiar proficiency proficient comfortable bonus " +
+    "competitive fully excellent extensive demonstrated working great track record exposure ability " +
+    "background passion interest production startup accessible responsive scalable reliable robust " +
+    "efficient fast large small internal external weekly monthly daily quarterly yearly real open public " +
+    "private global local international currently previously also additionally responsible hello dear " +
+    "thanks thank sincerely regards best yes no ideally preferably bachelor bachelors master masters " +
+    "excited eager happy glad proud close every each many most several various multiple numerous " +
+    "one two three four five six seven eight nine ten first second third over under more less " +
+    "sure okay ok here below following certainly " +
+    // section, label and role words
+    "summary profile objective overview about experience employment history education skills skill " +
+    "technical core key languages language frameworks framework libraries library tools tooling cloud " +
+    "devops backend frontend front back end full stack data database databases practices methods " +
+    "methodologies other platforms infrastructure testing certifications certificates certification " +
+    "awards projects project publications interests volunteer volunteering references contact present " +
+    "current now today intern internship freelance contract consultant founder cofounder director " +
+    "manager analyst coordinator architect lead head specialist associate assistant officer executive " +
+    "president vice chief owner member team engineer developer designer scientist researcher " +
+    "administrator programmer tester student graduate fellow trainee apprentice principal staff senior " +
+    "junior mid entry level highlights achievements selected relevant additional personal professional " +
+    "career employer role position job company clients client customers customer users user"
+  ).split(" "),
+);
+
+const MONTHS = new Set(
+  "jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august september october november december".split(
+    " ",
+  ),
+);
+
+const DEGREES = new Set(
+  "bs ba ms ma mba phd bsc msc beng meng btech mtech bba bcom mcom mca bca bachelor bachelors master masters doctorate diploma associate associates degree honours honors cum laude magna summa gpa".split(
+    " ",
+  ),
+);
+
+function stems(word: string): string[] {
+  const w = word.toLowerCase();
+  const out = [w];
+  if (w.endsWith("ing") && w.length > 5) out.push(w.slice(0, -3), w.slice(0, -3) + "e");
+  if (w.endsWith("ied") && w.length > 4) out.push(w.slice(0, -3) + "y");
+  if (w.endsWith("ed") && w.length > 4) out.push(w.slice(0, -2), w.slice(0, -1));
+  if (w.endsWith("es") && w.length > 4) out.push(w.slice(0, -2));
+  if (w.endsWith("s") && w.length > 3) out.push(w.slice(0, -1));
+  if (w.endsWith("ly") && w.length > 4) out.push(w.slice(0, -2));
+  return out;
+}
+
+function isCommonWord(word: string): boolean {
+  const w = word.toLowerCase();
+  if (w.length < 2 || STOPWORDS.has(w) || NOISE.has(w) || MONTHS.has(w)) return true;
+  return stems(w).some((s) => COMMON_WORDS.has(s) || STOPWORDS.has(s) || NOISE.has(s));
+}
 
 // ---------------------------------------------------------------------------
 // The one shared matcher
@@ -416,11 +495,13 @@ function capitalisedCandidates(line: string): string[] {
     const endsSentence = /[.!?:;]["')\]]*$/.test(token) && !/\.[a-z]/i.test(token.slice(0, -1).slice(-3));
     const breaksRun = /[,;:()]$|[.!?]$/.test(token) || /^\(/.test(token);
     const acronym = /^[A-Z][A-Z0-9+#]{1,5}$/.test(word);
-    const capital = /^[A-Z][a-z0-9+#.\-]*[a-z0-9+#]$/.test(word) || acronym;
+    const capital = /^[A-Z][A-Za-z0-9+#.\-]*[A-Za-z0-9+#]$/.test(word) || acronym || /^[a-z]+[A-Z][A-Za-z0-9]*$/.test(word);
     // Known vocabulary is counted separately; it also splits a run.
     const known = CANONICAL.has(word.toLowerCase());
     if (/^[(\[]/.test(token) || known) flush();
-    if (capital && !known && (!sentenceStart || acronym)) {
+    // At a sentence or bullet start a capitalised word counts only when it is
+    // not ordinary English ("- Pulumi for infrastructure", not "- Build APIs").
+    if (capital && !known && (!sentenceStart || acronym || !isCommonWord(word))) {
       run.push(word);
     } else {
       flush();
@@ -629,18 +710,18 @@ export function splitSupported(missing: string[], baseResume: string): { support
   return { supported, unsupported };
 }
 
+
 /**
  * Best score a truthful tailored resume could reach: every supported keyword
- * included, sections the base resume really has, and full format points (the
- * tailored draft is written in the clean format). Used to skip hopeless jobs
- * before any AI call.
+ * included, plus full section and format points, because the tailored draft is
+ * always written with the four sections in the clean format. Used to skip
+ * hopeless jobs before any AI call.
  */
 export function achievableScore(baseResume: string, jobText: string): number {
   const base = asText(baseResume);
   const notes: string[] = [];
   const kw = keywordPoints(extractKeywords(jobText), (t) => hasTerm(base, t), notes);
-  const sec = sectionPoints(base, notes);
-  return clampScore(kw.pts + sec + 15);
+  return clampScore(kw.pts + 15 + 15);
 }
 
 // Every canonical term of the built-in dictionary, in a stable order.
@@ -657,13 +738,121 @@ const DICTIONARY_TERMS: string[] = (() => {
   return out;
 })();
 
+export interface ClaimOptions {
+  /** Words of the job title and company are never treated as claimed skills. */
+  jobTitle?: string;
+  company?: string;
+}
+
+const EMAIL_RE = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
+const URL_RE = /\b(?:https?:\/\/)?(?:www\.)?(?:[A-Za-z0-9\-]+\.)+(?:com|org|io|dev|me|co|ai|app|in|uk|us|xyz|tech|site|page)(?![A-Za-z0-9])(?:\/[^\s)]*)?/gi;
+const PHONE_RE = /\+?\d[\d\s().\-]{7,}\d/;
+
+function supportedByBase(base: string, word: string): boolean {
+  const lower = word.toLowerCase();
+  if (hasTerm(base, lower)) return true;
+  // Case-sensitive dictionary names ("Go", "Rust") must appear capitalised in
+  // the base; everything else may differ in inflection ("Designed"/"design").
+  if (CASE_SENSITIVE.has(lower)) return false;
+  return stems(lower).some((s) => s.length >= 3 && hasTerm(base, s));
+}
+
 /**
- * Skills in the tailored resume that the base resume does not support: job
- * keywords first (weight order), then any built-in dictionary skill, whether
- * or not the job post mentions it. De-duplicated, stable order.
+ * Catch-all for names outside the dictionary and the job post: every token in
+ * the tailored text that looks like a proper noun or technical name and is not
+ * in the base resume. Strict on purpose: a false positive costs one rewrite.
  */
-export function findUnsupportedClaims(tailoredMd: string, baseResume: string, jobText: string): string[] {
-  const tailored = asText(tailoredMd);
+/**
+ * The part of a tailored text that makes claims: drops the cover-note
+ * separator and strips e-mail addresses, URLs and phone numbers. The name and
+ * the rest of the contact line stay; they are in the base resume.
+ */
+function claimText(tailored: string): string {
+  const out: string[] = [];
+  for (const raw of tailored.replace(/\r\n?/g, "\n").split("\n")) {
+    if (/^\s*-{2,}\s*[A-Za-z ]+\s*-{2,}\s*$/.test(raw)) continue; // ---COVER NOTE---
+    // Contact details are stripped rather than whole lines skipped, so a claim
+    // cannot hide on a line that also holds an e-mail address.
+    EMAIL_RE.lastIndex = 0;
+    URL_RE.lastIndex = 0;
+    out.push(raw.replace(EMAIL_RE, " ").replace(URL_RE, " ").replace(PHONE_RE, " "));
+  }
+  EMAIL_RE.lastIndex = 0;
+  URL_RE.lastIndex = 0;
+  return out.join("\n");
+}
+
+function unsupportedNames(tailored: string, base: string, exclude: Set<string>): string[] {
+  const out: string[] = [];
+  const lines = claimText(tailored).split("\n");
+  for (const raw of lines) {
+    const line = raw
+      .replace(/^\s*#{1,6}\s*/, "")
+      .replace(BULLET_RE, "")
+      .replace(/\*\*|__|`/g, "");
+    const tokenRe = /[A-Za-z][A-Za-z0-9]*(?:[.+#'’\-][A-Za-z0-9]+)*[+#]*/g;
+    let m: RegExpExecArray | null;
+    while ((m = tokenRe.exec(line)) !== null) {
+      let word = m[0].replace(/['’]s$/, "");
+      // Keep a leading dot for names like ".NET".
+      if (m.index > 0 && line.charAt(m.index - 1) === "." && (m.index === 1 || /\s/.test(line.charAt(m.index - 2)))) {
+        word = "." + word;
+      }
+      // Position does not matter: a capitalised word at a sentence or bullet
+      // start is checked too unless it is ordinary English (strict by design).
+      const lower = word.toLowerCase();
+      const plainCap = /^[A-Z][a-z]+$/.test(word);
+      const techLike =
+        /[A-Z]/.test(word.slice(1)) || // PascalCase, camelCase, ALLCAPS
+        /^[a-z]+[A-Z]/.test(word) || // jQuery, iOS
+        /[A-Za-z]\d|\d[A-Za-z]/.test(word) || // S3, EC2, Web3
+        /[A-Za-z]\.[A-Za-z]/.test(word) || // Next.js, Vue.js
+        /^\.[A-Za-z]/.test(word) || // .NET
+        /[+#]$/.test(word); // C++, F#
+      if (!plainCap && !techLike) continue;
+      if (word.length < 2) continue;
+      const bare = lower.replace(/\./g, "");
+      if (DEGREES.has(bare) || MONTHS.has(bare)) continue;
+      if (exclude.has(lower) || exclude.has(bare)) continue;
+      if (plainCap && isCommonWord(word)) continue;
+      if (!plainCap && !/[a-z]/.test(word) && (STOPWORDS.has(lower) || NOISE.has(lower))) continue; // "US", "OR" as words
+      if (supportedByBase(base, word)) continue;
+      const term = CANONICAL.get(lower) ?? lower;
+      if (out.indexOf(term) === -1) out.push(term);
+    }
+  }
+  return out;
+}
+
+function exclusionWords(opts: ClaimOptions | undefined, jobText: string): Set<string> {
+  const words = new Set<string>();
+  const sources = [opts && opts.jobTitle, opts && opts.company];
+  if (!opts || (!asText(opts.jobTitle).trim() && !asText(opts.company).trim())) {
+    // No title or company given (e.g. short form answers): job posts open with
+    // the title and the company line, so use the first two non-empty lines.
+    sources.push(...asText(jobText).split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2));
+  }
+  for (const s of sources) {
+    for (const w of asText(s).toLowerCase().match(/[a-z0-9][a-z0-9.+#'’\-]*/g) ?? []) {
+      words.add(w.replace(/['’]s$/, "").replace(/\.$/, ""));
+    }
+  }
+  return words;
+}
+
+/**
+ * Skills and names in the tailored text that the base resume does not support:
+ * job keywords first (weight order), then any built-in dictionary skill, then
+ * any other proper noun or technical name (catch-all). De-duplicated, stable
+ * order. `opts` names the job title and company so their words are not flagged.
+ */
+export function findUnsupportedClaims(
+  tailoredMd: string,
+  baseResume: string,
+  jobText: string,
+  opts?: ClaimOptions,
+): string[] {
+  const tailored = claimText(asText(tailoredMd));
   const base = asText(baseResume);
   if (!tailored.trim()) return [];
   const out: string[] = [];
@@ -678,34 +867,177 @@ export function findUnsupportedClaims(tailoredMd: string, baseResume: string, jo
     seen.add(key);
     if (hasTerm(tailored, term) && !hasTerm(base, term)) out.push(term);
   }
+  for (const name of unsupportedNames(tailored, base, exclusionWords(opts, asText(jobText)))) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
   return out;
 }
 
-function digitRuns(text: string): Array<{ digits: string; percent: boolean }> {
-  const out: Array<{ digits: string; percent: boolean }> = [];
+// ---------------------------------------------------------------------------
+// Numbers
+// ---------------------------------------------------------------------------
+
+const SMALL_NUMBERS: Record<string, number> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+  eighteen: 18, nineteen: 19,
+};
+const TENS: Record<string, number> = {
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+const SCALES: Record<string, number> = { thousand: 1e3, million: 1e6, billion: 1e9 };
+const MULTIPLIER_WORDS: Record<string, string> = {
+  doubled: "2x", doubling: "2x", tripled: "3x", tripling: "3x", quadrupled: "4x", quadrupling: "4x",
+  halved: "0.5x", halving: "0.5x",
+};
+
+interface Figure {
+  values: string[]; // digit forms this figure may appear as in the base resume
+  label: string;
+  significant: boolean; // two+ digits, a percentage, or a scale word
+}
+
+/** Number phrases written in words: "fifteen percent", "twenty million", "a dozen". */
+function wordFigures(text: string): Figure[] {
+  const out: Figure[] = [];
+  const tokens: Array<{ w: string; raw: string; at: number }> = [];
+  const re = /[A-Za-z]+|%/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) tokens.push({ w: m[0].toLowerCase(), raw: m[0], at: m.index });
+  const isNumWord = (w: string) =>
+    w in SMALL_NUMBERS || w in TENS || w === "hundred" || w in SCALES || w === "dozen";
+  let i = 0;
+  while (i < tokens.length) {
+    // "a dozen", "a hundred", "a million"
+    const startsWithA =
+      tokens[i].w === "a" && i + 1 < tokens.length && (tokens[i + 1].w === "dozen" || tokens[i + 1].w === "hundred" || tokens[i + 1].w in SCALES);
+    // "20 million" is a digit run; the digit check covers it.
+    const afterDigits = /\d\s*$/.test(text.slice(Math.max(0, tokens[i].at - 3), tokens[i].at));
+    if ((!isNumWord(tokens[i].w) && !startsWithA) || afterDigits) {
+      i++;
+      continue;
+    }
+    const start = i;
+    if (startsWithA) i++;
+    let total = 0;
+    let current = 0;
+    let scaled = false;
+    let maxScale = 1;
+    while (i < tokens.length) {
+      const w = tokens[i].w;
+      if (w in SMALL_NUMBERS) current += SMALL_NUMBERS[w];
+      else if (w in TENS) current += TENS[w];
+      else if (w === "hundred") {
+        current = (current || 1) * 100;
+        scaled = true;
+      } else if (w === "dozen") {
+        current = (current || 1) * 12;
+        scaled = true;
+      } else if (w in SCALES) {
+        total += (current || 1) * SCALES[w];
+        current = 0;
+        scaled = true;
+        maxScale = Math.max(maxScale, SCALES[w]);
+      } else if (w === "and" && i + 1 < tokens.length && isNumWord(tokens[i + 1].w) && i > start) {
+        // "one hundred and twenty"
+      } else break;
+      i++;
+    }
+    const value = total + current;
+    let percent = false;
+    if (i < tokens.length && (tokens[i].w === "percent" || tokens[i].w === "%")) {
+      percent = true;
+      i++;
+    } else if (i + 1 < tokens.length && tokens[i].w === "per" && tokens[i + 1].w === "cent") {
+      percent = true;
+      i += 2;
+    }
+    const phrase = tokens
+      .slice(start, i)
+      .map((t) => t.raw)
+      .join(" ")
+      .toLowerCase();
+    const values = [String(value)];
+    // "twenty million" may be written "20 million" or "$20M" in the base.
+    for (const s of [1e3, 1e6, 1e9]) {
+      if (s <= maxScale && value % s === 0) values.push(String(value / s));
+    }
+    out.push({ values, label: `number ${phrase}`, significant: percent || scaled || value >= 10 });
+  }
+  return out;
+}
+
+function multiplierFigures(text: string): Figure[] {
+  const out: Figure[] = [];
+  const wordRe = /\b(doubled|doubling|tripled|tripling|quadrupled|quadrupling|halved|halving)\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = wordRe.exec(text)) !== null) {
+    const x = MULTIPLIER_WORDS[m[1].toLowerCase()];
+    out.push({ values: [x], label: `number ${m[1].toLowerCase()}`, significant: true });
+  }
+  const digitRe = /(^|[^A-Za-z0-9.])(\d+(?:\.\d+)?)\s?[x×](?![A-Za-z0-9])/g;
+  while ((m = digitRe.exec(text)) !== null) {
+    out.push({ values: [`${m[2]}x`], label: `number ${m[2]}x`, significant: true });
+  }
+  return out;
+}
+
+function digitRuns(text: string): Array<{ digits: string; percent: boolean; multiplier: boolean }> {
+  const out: Array<{ digits: string; percent: boolean; multiplier: boolean }> = [];
   // A run with thousands separators ("1,200") counts as one run ("1200").
   const re = /\d{1,3}(?:,\d{3})+(?!\d)|\d+/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    out.push({ digits: m[0].replace(/,/g, ""), percent: text.charAt(m.index + m[0].length) === "%" });
+    const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 10);
+    out.push({
+      digits: m[0].replace(/,/g, ""),
+      percent: /^\s?(%|percent\b|per cent\b)/i.test(rest),
+      multiplier: /^\s?[x×](?![A-Za-z0-9])/.test(rest),
+    });
   }
   return out;
 }
 
 /**
- * Numbers in the tailored text that the base resume does not contain. Checks
- * every digit run of two or more digits, and any digit run followed by "%".
- * Returns labels such as "number 35%" or "number 2019", de-duplicated, in
- * order of appearance.
+ * Numbers in the tailored text that the base resume does not contain:
+ * - every digit run of two or more digits, and any digit run followed by "%";
+ * - numbers in words ("fifteen percent", "twenty million", "a dozen"); a lone
+ *   small number word ("three teams") is ignored like a single digit;
+ * - multipliers ("doubled", "tripled", "halved", "3x"), which need the same
+ *   multiplier in the base.
+ * Thousands separators are ignored. Returns labels such as "number 35%",
+ * "number 2019", "number fifteen percent" or "number doubled", de-duplicated,
+ * in order of appearance within each kind.
  */
 export function findUnsupportedNumbers(tailoredMd: string, baseResume: string): string[] {
-  const baseDigits = new Set(digitRuns(asText(baseResume)).map((r) => r.digits));
+  const base = asText(baseResume);
+  const tailored = asText(tailoredMd);
+  const baseValues = new Set<string>();
+  for (const r of digitRuns(base)) if (!r.multiplier) baseValues.add(r.digits);
+  for (const f of wordFigures(base)) for (const v of f.values) baseValues.add(v);
+  const baseMultipliers = new Set<string>();
+  for (const f of multiplierFigures(base)) for (const v of f.values) baseMultipliers.add(v);
+
   const out: string[] = [];
-  for (const r of digitRuns(asText(tailoredMd))) {
-    if (r.digits.length < 2 && !r.percent) continue;
-    if (baseDigits.has(r.digits)) continue;
-    const label = `number ${r.digits}${r.percent ? "%" : ""}`;
+  const push = (label: string) => {
     if (out.indexOf(label) === -1) out.push(label);
+  };
+  for (const r of digitRuns(tailored)) {
+    if (r.multiplier) continue; // handled as a multiplier below
+    if (r.digits.length < 2 && !r.percent) continue;
+    if (baseValues.has(r.digits)) continue;
+    push(`number ${r.digits}${r.percent ? "%" : ""}`);
+  }
+  for (const f of wordFigures(tailored)) {
+    if (!f.significant) continue;
+    if (f.values.some((v) => baseValues.has(v))) continue;
+    push(f.label);
+  }
+  for (const f of multiplierFigures(tailored)) {
+    if (f.values.some((v) => baseMultipliers.has(v))) continue;
+    push(f.label);
   }
   return out;
 }

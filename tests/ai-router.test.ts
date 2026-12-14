@@ -665,8 +665,10 @@ test('isPrivateAddress', () => {
   ]
   const pub = [
     '8.8.8.8', '1.1.1.1', '172.15.0.1', '172.32.0.1', '100.63.255.255', '100.128.0.1', '192.169.0.1',
-    '2606:4700:4700::1111', '2001:4860:4860::8888', '::ffff:8.8.8.8', 'fec0::1',
+    '2606:4700:4700::1111', '2001:4860:4860::8888', '::ffff:8.8.8.8', 'fbff::1',
   ]
+  assert.equal(isPrivateAddress('fec0::1'), true, 'deprecated site-local fec0::/10')
+  assert.equal(isPrivateAddress('feff::1'), true, 'fec0::/10 upper end')
   for (const ip of priv) assert.equal(isPrivateAddress(ip), true, ip)
   for (const ip of pub) assert.equal(isPrivateAddress(ip), false, ip)
 })

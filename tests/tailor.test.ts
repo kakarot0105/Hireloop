@@ -129,6 +129,36 @@ test('invented metric on the first call, then removed: tailored in 2 calls', asy
   assert.ok(progress[0].resume_md.includes('42%'))
 })
 
+test('a tool outside the dictionary and the job post is caught, then removed', async () => {
+  const inventedTool = clean.replace('- Other: GraphQL', '- Other: Pulumi, Storybook, GraphQL').replace('in a green CI/CD pipeline', 'in a green CI/CD pipeline on Vercel')
+  const fake = fakeChat([inventedTool, clean])
+  const { deps: d } = deps(fake.chat)
+  const r = await tailorForJob(d, input())
+  assert.equal(r.status, 'tailored')
+  assert.equal(fake.calls.length, 2)
+  for (const t of ['pulumi', 'storybook', 'vercel']) assert.match(fake.calls[1].user, new RegExp(`REMOVE[^\\n]*${t}`))
+})
+
+test('numbers in words and multipliers are treated as unsupported claims', async () => {
+  const inventedWords = clean.replace('raising completed bookings 18%', 'doubling completed bookings and cutting drop-off fifteen percent')
+  const fake = fakeChat([inventedWords, clean])
+  const r = await tailorForJob(deps(fake.chat).deps, input())
+  assert.equal(r.status, 'tailored')
+  assert.match(fake.calls[1].user, /REMOVE[^\n]*number fifteen percent/)
+  assert.match(fake.calls[1].user, /REMOVE[^\n]*number doubling/)
+})
+
+test('the clean draft still passes in one call with and without a stored row', async () => {
+  const fake = fakeChat([clean])
+  const r = await tailorForJob(deps(fake.chat).deps, input())
+  assert.equal(r.status, 'tailored')
+  assert.deepEqual(r.unsupported, [])
+  const again = fakeChat([])
+  const r2 = await tailorForJob(deps(again.chat).deps, input({ resume_md: r.resume_md, cover_note: r.cover_note, ats_score: r.ats_score, tries: r.tries, tokens_used: r.tokens_used }))
+  assert.equal(r2.status, 'tailored')
+  assert.equal(again.calls.length, 0)
+})
+
 test('a skill outside the job post is rejected too', async () => {
   const inventedSkill = clean.replace('- Other: GraphQL', '- Other: Kafka, GraphQL')
   const fake = fakeChat([inventedSkill, inventedSkill, inventedSkill])
@@ -247,7 +277,7 @@ test('prompt caps: resume part <= 6,000 chars, requirements <= 2,500', async () 
   const hugeJob = jobBackend + '\nRequirements\n' + Array.from({ length: 300 }, (_, i) => `- Requirement ${i}: TypeScript and Node.js`).join('\n')
   assert.ok(hugeResume.length > 6000 && hugeJob.length > 2500)
 
-  const fake = fakeChat([`${resumeBackend}\n${COVER_NOTE_MARKER}\nShort note.`])
+  const fake = fakeChat([`${resumeBackend}\n${COVER_NOTE_MARKER}\nThanks for reading.`])
   const { deps: d } = deps(fake.chat)
   await tailorForJob(d, { baseResume: hugeResume, jobText: hugeJob, jobTitle: 'Backend', company: 'X', minAts: 0, row: emptyRow() })
   const user = fake.calls[0].user

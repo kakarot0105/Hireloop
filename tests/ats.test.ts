@@ -87,7 +87,8 @@ test('empty or garbage input never throws', () => {
   assert.ok(s.score >= 0 && s.score <= 100)
   assert.equal(requirementsExcerpt('', 100), '')
   assert.deepEqual(findUnsupportedClaims('', '', ''), [])
-  assert.equal(achievableScore('', ''), 15)
+  assert.equal(achievableScore('', ''), 30) // no keywords; full section + format points
+  assert.deepEqual(findUnsupportedNumbers('', ''), [])
   // Non-string input from a bad row must not throw either.
   assert.doesNotThrow(() => scoreResume(null as unknown as string, undefined as unknown as string))
 })
@@ -170,6 +171,31 @@ test('achievableScore: weak fit would be skipped before any AI call', () => {
   assert.ok(achievableScore(resumeFrontend, jobFrontend) >= scoreResume(resumeFrontend, jobFrontend).score)
 })
 
+test('achievableScore gives full section points even to a sectionless base resume', () => {
+  // Same facts as the strong backend resume, but plain text with no headings.
+  const sectionless = resumeBackend
+    .split('\n')
+    .filter((l) => !/^#{1,6}\s/.test(l))
+    .join('\n')
+  assert.ok(scoreResume(sectionless, jobBackend).notes.some((n) => /No summary section/.test(n)))
+  assert.equal(achievableScore(sectionless, jobBackend), achievableScore(resumeBackend, jobBackend))
+  assert.ok(achievableScore(sectionless, jobBackend) >= 80)
+  assert.ok(achievableScore(sectionless, jobBackend) > scoreResume(sectionless, jobBackend).score)
+})
+
+test('extractKeywords: capitalised tool at a bullet start is a keyword, ordinary words are not', () => {
+  const terms = extractKeywords('Requirements:\n- Pulumi for infrastructure\n- Build APIs with care\n- Strong communication\n- Supabase or PlanetScale').map((k) => k.term)
+  assert.ok(terms.includes('pulumi'), terms.join(', '))
+  assert.ok(terms.includes('supabase'), terms.join(', '))
+  assert.ok(terms.includes('planetscale'), terms.join(', '))
+  for (const w of ['build', 'strong', 'communication']) assert.ok(!terms.includes(w), w)
+  // Role words are noise.
+  const roles = extractKeywords('Requirements:\n- Report to the Engineering Director and Product Manager\n- Work with the Lead Architect and Data Analyst').map((k) => k.term)
+  for (const w of ['director', 'manager', 'architect', 'analyst', 'lead', 'engineering director', 'product manager']) {
+    assert.ok(!roles.includes(w), `${w} in ${roles.join(', ')}`)
+  }
+})
+
 test('findUnsupportedClaims catches a fabricated skill', () => {
   const claims = findUnsupportedClaims(tailoredFabricated, resumeFrontend, jobFrontend)
   assert.deepEqual([...claims].sort(), ['kubernetes', 'terraform'])
@@ -191,6 +217,63 @@ test('findUnsupportedClaims catches a dictionary skill the job post never mentio
   assert.deepEqual(findUnsupportedClaims('# A\n- Services in Go', '# A', ''), ['go'])
   // Alias of a supported skill is fine even outside the job post.
   assert.deepEqual(findUnsupportedClaims('Ran k8s clusters', 'Ran Kubernetes clusters', ''), [])
+})
+
+test('catch-all: tools outside the dictionary and the job post are caught', () => {
+  const job = 'Requirements:\n- React\n- TypeScript'
+  const base = '# A\n## Skills\n- React, TypeScript'
+  const tools = ['Pulumi', 'Supabase', 'Prisma', 'Remix', 'Vitest', 'Storybook', 'Deno', 'Bun', 'Zod', 'Drizzle', 'Turborepo', 'Vercel', 'PlanetScale']
+  for (const tool of tools) {
+    assert.deepEqual(findUnsupportedClaims(`# A\n## Skills\n- React, TypeScript, ${tool}`, base, job), [tool.toLowerCase()], tool)
+  }
+  // Anywhere: bullet start, mid-sentence, after a colon, in the cover note.
+  assert.deepEqual(findUnsupportedClaims('# A\n- Pulumi for infrastructure', '# A', ''), ['pulumi'])
+  assert.deepEqual(findUnsupportedClaims('# A\n- Shipped the site on Vercel', '# A\n- Shipped the site', ''), ['vercel'])
+  assert.deepEqual(findUnsupportedClaims('# A\n- Tools: tRPC and Bun', '# A', ''), ['trpc', 'bun'])
+  // Supported when the base has it (case-insensitive) and ordinary resume
+  // words, the name, contact line, months, degrees, title and company pass.
+  assert.deepEqual(findUnsupportedClaims('# A\n- Pulumi stacks', '# A\n- pulumi', ''), [])
+  const tailored = [
+    '# Sam Okafor',
+    'sam@example.com | +1 555 014 4410 | Portland, OR | github.com/samokafor',
+    '## Summary',
+    'Designed and Delivered features. Led releases in March 2021.',
+    '## Education',
+    '### B.S. Information Science, Oregon State University',
+    '---COVER NOTE---',
+    'Thanks! I would love to join Lumen Health as a Frontend Engineer.',
+  ].join('\n')
+  const baseResume = '# Sam Okafor\nsam.okafor@example.com | +1 555 014 4410 | Portland, OR\nDesigned features, led releases (2021).\nB.S. Information Science, Oregon State University'
+  assert.deepEqual(findUnsupportedClaims(tailored, baseResume, '', { jobTitle: 'Frontend Engineer', company: 'Lumen Health' }), [])
+  // Without options, the job post's first two lines (title, company) are used.
+  assert.deepEqual(findUnsupportedClaims(tailored, baseResume, 'Frontend Engineer\nLumen Health, Seattle\nRequirements:\n- React'), [])
+  // E-mail, URL and phone are stripped (a changed e-mail is not a skill), but a
+  // tool hidden on the contact line is still caught.
+  assert.deepEqual(findUnsupportedClaims('# Sam Okafor\nsam@other.dev | Portland, OR | Pulumi', baseResume, ''), ['pulumi'])
+  // The real clean draft has zero findings.
+  assert.deepEqual(findUnsupportedClaims(tailoredClean, resumeFrontend, jobFrontend, { jobTitle: 'Frontend Engineer, Growth', company: 'Lumen Health' }), [])
+})
+
+test('findUnsupportedNumbers catches numbers written as words and multipliers', () => {
+  assert.deepEqual(findUnsupportedNumbers('Grew revenue fifteen percent', 'Grew revenue'), ['number fifteen percent'])
+  assert.deepEqual(findUnsupportedNumbers('Grew revenue five per cent', 'Grew revenue'), ['number five per cent'])
+  assert.deepEqual(findUnsupportedNumbers('Managed twenty million in spend', 'Managed spend'), ['number twenty million'])
+  assert.deepEqual(findUnsupportedNumbers('Hired a dozen engineers', 'Hired engineers'), ['number a dozen'])
+  assert.deepEqual(findUnsupportedNumbers('Doubled signups and tripled revenue', 'Grew signups'), ['number doubled', 'number tripled'])
+  assert.deepEqual(findUnsupportedNumbers('Made builds 3x faster', 'Made builds faster'), ['number 3x'])
+  assert.deepEqual(findUnsupportedNumbers('Made builds 10x faster', 'Made builds faster'), ['number 10x'])
+  assert.deepEqual(findUnsupportedNumbers('Halved costs', 'Cut costs'), ['number halved'])
+  assert.deepEqual(findUnsupportedNumbers('Cut costs 5 percent', 'Cut costs'), ['number 5%'])
+  // Supported in either form.
+  assert.deepEqual(findUnsupportedNumbers('Grew revenue fifteen percent', 'Grew revenue 15%'), [])
+  assert.deepEqual(findUnsupportedNumbers('Grew revenue 15%', 'Grew revenue by fifteen percent'), [])
+  assert.deepEqual(findUnsupportedNumbers('Managed twenty million in spend', 'Managed $20M in spend'), [])
+  assert.deepEqual(findUnsupportedNumbers('Managed 20 million in spend', 'Managed twenty million in spend'), [])
+  assert.deepEqual(findUnsupportedNumbers('Hired 12 engineers', 'Hired a dozen engineers'), [])
+  assert.deepEqual(findUnsupportedNumbers('Doubled signups', 'Grew signups 2x'), [])
+  assert.deepEqual(findUnsupportedNumbers('Made builds 2x faster', 'Doubled build speed'), [])
+  // A lone small number word is ignored, like a single digit.
+  assert.deepEqual(findUnsupportedNumbers('Led three teams and one migration', 'Led teams'), [])
 })
 
 test('findUnsupportedNumbers catches invented metrics and dates', () => {

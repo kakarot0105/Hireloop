@@ -506,6 +506,7 @@ export async function fetchBoard(board: Board, opts: FetchOptions = {}): Promise
   const key = `${board.ats}:${board.token}`
   const hit = boardCache.get(key)
   if (hit && now() - hit.at < CACHE_TTL_MS) return hit.jobs.slice()
+  if (hit) boardCache.delete(key)
 
   const doFetch = opts.fetchImpl ?? fetch
   const res = await doFetch(url, {
@@ -517,7 +518,10 @@ export async function fetchBoard(board: Board, opts: FetchOptions = {}): Promise
   }
   const json: unknown = await res.json()
   const jobs = parseFeed(board.ats, json, board)
-  boardCache.set(key, { at: now(), jobs })
+  const t = now()
+  // Drop expired entries so a long-running server does not keep every board ever fetched.
+  for (const [k, v] of boardCache) if (t - v.at >= CACHE_TTL_MS) boardCache.delete(k)
+  boardCache.set(key, { at: t, jobs })
   return jobs.slice()
 }
 

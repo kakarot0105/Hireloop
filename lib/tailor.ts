@@ -245,7 +245,7 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
     const s = ats.scoreResume(d.resumeMd, jobText);
     const text = `${d.resumeMd}\n${d.coverNote}`;
     const unsupported = ats
-      .findUnsupportedClaims(text, baseResume, jobText)
+      .findUnsupportedClaims(text, baseResume, jobText, { jobTitle: input.jobTitle, company: input.company })
       .concat(ats.findUnsupportedNumbers(text, baseResume));
     const addable = s.missing.filter((t) => supportedSet.has(t));
     return { score: s.score, unsupported, addable, passes: s.score >= minAts && unsupported.length === 0 };

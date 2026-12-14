@@ -727,7 +727,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
         const findings: string[] = []
         for (const a of drafted) {
           if (!a.trim() || /\bUNKNOWN\b/.test(a)) continue
-          for (const f of deps.ats.findUnsupportedClaims(a, baseResume, jobText).concat(deps.ats.findUnsupportedNumbers(a, baseResume))) {
+          for (const f of deps.ats.findUnsupportedClaims(a, baseResume, jobText, { jobTitle: row.title, company: row.company }).concat(deps.ats.findUnsupportedNumbers(a, baseResume))) {
             if (!findings.includes(f)) findings.push(f)
           }
         }
