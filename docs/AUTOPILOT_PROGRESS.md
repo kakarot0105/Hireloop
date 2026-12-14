@@ -9,7 +9,7 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 |---|---|
 | 0 Setup | done |
 | 1 AI router | done |
-| 2 ATS engine | in progress |
+| 2 ATS engine | done |
 | 3 Job sources | in progress |
 | 4 Automatic submit | in progress |
 | 5 Onboarding, keys, dashboard, email | not started |
@@ -64,6 +64,27 @@ all are env-overridable via `AI_BASEURL_<ID>`, `AI_MODEL_STRONG_<ID>`,
 `AI_MODEL_FAST_<ID>`). Gemini model ids are the least certain. Kilo is left
 out (needs an account key). An independent security review was started but cut
 off by a usage limit; it is still to do.
+
+## Phase 2: ATS engine (done)
+
+Files: `lib/ats.ts`, `lib/tailor.ts`, `tests/ats.test.ts`,
+`tests/tailor.test.ts`, `tests/fixtures/ats/`.
+
+Checked:
+- `node --experimental-strip-types --test tests/ats.test.ts tests/tailor.test.ts`:
+  28 pass. Three pairs: strong fit (score 97), weak fit (achievable 30, skipped
+  before any AI call), fabricated skill (Kubernetes and Terraform caught).
+  A second run over a stored draft makes zero AI calls.
+- Truthfulness gate is stricter than the brief: it rejects any skill from the
+  built-in dictionary that the base resume lacks, even if the job post never
+  mentions it, and any number or percentage not in the base resume. It checks
+  the cover note too.
+- `npx tsc --noEmit`, `npm run build`, `npm test` pass.
+
+Unverified: prompt behaviour with a real model; keyword extraction tuned on
+the fixture job posts only. A skill that is in neither the dictionary nor the
+job post cannot be detected. An independent review was cut off by a usage
+limit and is still to do.
 
 ## Work in the tree that is not committed yet
 

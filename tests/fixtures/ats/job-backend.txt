@@ -1,0 +1,33 @@
+Senior Backend Engineer
+Northwind Labs - Remote (US)
+
+About us
+Northwind Labs builds payment reconciliation software for mid-size retailers. We are a team of 40 and growing fast. Northwind Labs is backed by great investors.
+
+What you'll do
+- Design and build REST APIs and event-driven services in TypeScript on Node.js
+- Own our PostgreSQL schema, query performance and data migrations
+- Run services on AWS with Docker and Kubernetes
+- Improve our CI/CD pipelines and release process with GitHub Actions
+- Add observability with Datadog so on-call is calm
+- Review code and mentor two junior engineers
+
+Requirements
+- 5+ years building backend services with TypeScript or JavaScript on Node.js
+- Strong PostgreSQL experience, including indexing and query tuning
+- Production experience with AWS (ECS or EKS, RDS, S3) and Docker
+- Experience running workloads on Kubernetes
+- Comfortable with REST APIs, GraphQL and Redis caching
+- You write unit tests and care about CI/CD
+
+Nice to have
+- Kafka or another event streaming platform
+- Terraform for infrastructure as code
+- Experience in payments or fintech
+
+Benefits
+- Fully remote, home office budget
+- Health, dental and vision insurance
+- 401k with match
+
+Northwind Labs is an Equal Opportunity Employer. All qualified applicants will receive consideration without regard to race, color, religion, sex, national origin, disability or veteran status.
