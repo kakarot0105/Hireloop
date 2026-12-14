@@ -36,7 +36,7 @@ export default function RegisterPage() {
         name,
         email,
         password,
-        callbackURL: '/dashboard',
+        callbackURL: '/onboarding',
       })
       if (res.error) {
         setError(res.error.message || 'Registration failed')
@@ -44,7 +44,7 @@ export default function RegisterPage() {
         return
       }
       // Prefer client navigation so we don't sit on "Creating account..." if redirect is slow
-      router.push('/dashboard')
+      router.push('/onboarding')
       router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed')

@@ -32,13 +32,13 @@ import {
   type AppStatus,
   type Deps,
   type DigestData,
-  type DigestRow,
   type RowPatch,
   type RunSummary,
   type Settings,
   type Store,
   type TickSummary,
 } from '@/lib/autopilot'
+import { renderDigest } from '@/lib/digest'
 
 // ---------------------------------------------------------------------------
 // Postgres store
@@ -365,17 +365,8 @@ export async function checkApplyHostDns(host: string, opts: { production: boolea
   return null
 }
 
-// ---- Digest email: minimal placeholder. Phase 5 replaces this with renderDigest from lib/digest.ts. ----
+// ---- Digest email (Phase 5: rendered by lib/digest.ts). ----
 let warnedNoEmail = false
-
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-}
-
-function group(title: string, rows: DigestRow[]): string {
-  const items = rows.map((r) => `<li>${esc(r.company)}: ${esc(r.title)}${r.reason ? ` (${esc(r.reason)})` : ''}</li>`).join('')
-  return `<h3>${esc(title)} (${rows.length})</h3>${rows.length ? `<ul>${items}</ul>` : ''}`
-}
 
 export async function sendDigestEmail(data: DigestData): Promise<boolean> {
   const key = process.env.RESEND_API_KEY
@@ -387,22 +378,17 @@ export async function sendDigestEmail(data: DigestData): Promise<boolean> {
     }
     return false
   }
-  const html =
-    `<p>Autopilot summary for ${esc(data.day)}${data.dryRun ? ' (dry run: nothing was submitted)' : ''}.</p>` +
-    group('Applied', data.applied) +
-    group('Needs you', data.needsUser) +
-    group('Skipped', data.skipped) +
-    `<p>Queued: ${data.queuedCount}. Capacity left today: ${data.capacityLeft}.</p>` +
-    `<p><a href="${esc(data.appUrl)}/autopilot">Open Autopilot</a></p>`
+  const { subject, html, text } = renderDigest(data)
   await new Resend(key).emails.send({
     from,
     to: data.email,
-    subject: `Autopilot: ${data.applied.length} applied, ${data.needsUser.length} need you`,
+    subject,
     html,
+    text,
   })
   return true
 }
-// ---- end of the piece Phase 5 replaces ----
+// ---- end of the digest email ----
 
 export function buildDeps(overrides: Partial<Deps> = {}): Deps {
   const careerOpsPath = getCareerOpsPath()

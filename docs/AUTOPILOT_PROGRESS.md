@@ -12,7 +12,7 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 | 2 ATS engine | done |
 | 3 Job sources | done |
 | 4 Automatic submit | done |
-| 5 Onboarding, keys, dashboard, email | not started |
+| 5 Onboarding, keys, dashboard, email | done |
 | 6 Landing page | in progress |
 | 7 Rust job-fetching service (optional) | not started |
 
@@ -134,6 +134,30 @@ run; by rule no test turns dry run off. Real ATS form markup, iframe-embedded
 forms and custom dropdowns are not handled or tested. Dry runs count against
 the daily cap and become `needs_user` rows. Independent safety review of the
 submit script was cut off by a usage limit and is still to do.
+
+## Phase 5: onboarding, keys, dashboard, email (done)
+
+Files: `app/onboarding/page.tsx`, `app/autopilot/page.tsx`,
+`app/autopilot/keys/page.tsx`, `app/api/autopilot/{settings,keys,activity,file}`,
+`lib/digest.ts`, `lib/autopilot-validate.ts`, `lib/resume-contacts.ts`,
+`lib/autopilot-api.ts`, `components/autopilot-ui.tsx`, nav link, register now
+redirects to `/onboarding`, digest wired into `sendDigestEmail`.
+
+Checked:
+- `tests/digest.test.ts` (three groups, counts, escaping, dry-run note) and
+  `tests/autopilot-validate.test.ts`: 19 pass.
+- Built app run locally against the test database with seeded rows in every
+  status: every page rendered (desktop and mobile screenshots), no page
+  errors. File route serves the owner's PDF and screenshot and gives 404 for
+  another user's row, a bad id, a symlink escape or a `..` path. Keys GET
+  never contains a key. A fake custom key fails with a clear message without
+  contacting any real provider. Settings are clamped; enabling needs consent.
+  Sign-up lands on `/onboarding`. Seeded data was removed afterwards.
+- `npx tsc --noEmit`, `npm run build`, `npm test` (189), integration (8) pass.
+
+Unverified: real Resend delivery, saving a real provider key, drag-and-drop
+with a real PDF in the browser, "Run now" against a live run. GitHub/Google
+sign-up still lands on `/dashboard` (only email sign-up was changed).
 
 ## Work in the tree that is not committed yet
 
