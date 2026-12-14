@@ -188,6 +188,11 @@ function useString(field: ScannedField, value: string | undefined): FieldAnswer 
 
 function yesNo(field: ScannedField, yn: 'yes' | 'no' | undefined): FieldAnswer {
   if (!yn) return nothing(field)
+  // "Do you NOT require sponsorship?": the stored yes/no would mean the opposite.
+  // Applies to every type, text included, since a typed "No" inverts just the same.
+  if (NEGATED.test(normalizeQuestion(field.label))) {
+    return { kind: 'unknown', reason: `Question is worded in the negative; answer it yourself: "${displayLabel(field)}"` }
+  }
   if (isChoice(field.type)) {
     const opt = yesNoOption(field.options, yn)
     if (opt) return { kind: 'value', value: opt }
@@ -242,7 +247,43 @@ function customAnswer(field: ScannedField, custom: Record<string, string> | unde
   return null
 }
 
+// Secrets and identity numbers: never filled, never sent to AI, never reported.
+// Matched on the normalised label and on the field name. Yes/no questions that
+// merely mention a document ("Do you hold a valid passport?", "Do you have a
+// driver's license?", "background check") do not match.
+const SENSITIVE = new RegExp(
+  [
+    '\\b(password|passcode|passphrase|pwd|pin|pin (code|number))\\b',
+    '\\bssn\\b|social security|social insurance|national (id|identity|identification|insurance)\\b|\\bni number\\b',
+    '\\bpassport (number|no|num|id|details)\\b|^(your )?passport$',
+    '\\b(driver s|drivers|driving) licen[cs]e (number|no|num)\\b|\\blicen[cs]e (number|no)\\b',
+    '\\btax (id|identification|number|file number|reference)\\b|\\btaxpayer\\b|\\bitin\\b',
+    '\\b(credit|debit) card\\b|\\bcard ?(number|no|holder)\\b|\\bcardholder\\b|\\bcc (number|num)\\b',
+    '\\b(cvv2?|cvc2?)\\b|card (verification|security) (code|value)',
+    '\\bcard (expiry|expiration|exp)\\b|\\bexpir(y|ation) (date )?(of|on) (the |your )?card\\b|\\bexp(iry|iration)? (month|year)\\b',
+    '\\bbank account\\b|\\baccount number\\b|\\brouting (number|no)\\b|\\bsort code\\b|\\biban\\b|\\baba number\\b',
+    '\\bdate of birth\\b|\\bbirth ?date\\b|\\bdob\\b|\\bmaiden name\\b',
+    '\\b(security|secret) (question|answer)\\b',
+  ].join('|'),
+)
+
+/** Does the field's label or name ask for a secret or identity number? */
+export function isSensitiveField(field: Pick<ScannedField, 'label' | 'name'>): boolean {
+  return SENSITIVE.test(normalizeQuestion(field.label)) || SENSITIVE.test(nameText(field.name || ''))
+}
+
+const SENSITIVE_REASON = 'Sensitive field left for you'
+
+// Negated yes/no wording. Answering the stored value would invert the meaning.
+const NEGATED = /\b(not|no longer|don t|dont|do not|does not|doesn t|never|unable|cannot|can t|won t|will not|isn t|aren t|without)\b/
+
 export function answerField(field: ScannedField, answers: StoredAnswers, coverNote: string): FieldAnswer {
+  if (isSensitiveField(field)) {
+    return field.required
+      ? { kind: 'unknown', reason: `${SENSITIVE_REASON}: "${displayLabel(field)}"` }
+      : { kind: 'skip' }
+  }
+
   const custom = customAnswer(field, answers.custom)
   if (custom) return custom
 

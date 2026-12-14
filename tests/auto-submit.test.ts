@@ -26,6 +26,8 @@ const script = requireCjs(scriptPath) as {
   isLoginUrl: (u: string) => boolean
   isCaptchaUrl: (u: string) => boolean
   isCaptchaText: (t: string) => boolean
+  isPrivateHost: (h: string) => boolean
+  requestVerdict: (u: string, allowHosts: string[] | null, isNavigation: boolean) => { allow: boolean; why: string }
 }
 
 // ---------- dry-run policy ----------
@@ -166,6 +168,47 @@ test('login and captcha detectors (pure parts)', () => {
   assert.equal(script.isCaptchaText('Apply for this job'), false)
 })
 
+test('request policy: private/reserved hosts, protocols, data: urls, allowHosts', () => {
+  for (const h of [
+    '127.0.0.1', '10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.1', '192.168.1.1', '169.254.169.254',
+    '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255', '198.18.0.1',
+    '::1', '[::1]', '::', 'fe80::1', 'fd00::1', 'fc00::5', 'ff02::1', '::ffff:127.0.0.1', '::ffff:7f00:1',
+    '::ffff:a9fe:a9fe', '64:ff9b::a00:1', '2002:a00:1::1',
+    'localhost', 'LOCALHOST.', 'app.localhost', 'printer.local', 'metadata.google.internal',
+  ]) {
+    assert.equal(script.isPrivateHost(h), true, h)
+  }
+  for (const h of ['93.184.216.34', '8.8.8.8', '172.32.0.1', '2606:4700::1111', '::ffff:808:808', 'boards.example.com', 'localhost.example.com']) {
+    assert.equal(script.isPrivateHost(h), false, h)
+  }
+  const v = (u: string, allow: string[] | null, nav = false) => script.requestVerdict(u, allow, nav).allow
+  // allowHosts null (production): private literals and local names refused, public allowed.
+  assert.equal(v('http://10.0.0.1/x.png', null), false)
+  assert.equal(v('http://169.254.169.254/latest/meta-data/', null, true), false)
+  assert.equal(v('http://2130706433/', null), false, 'decimal 127.0.0.1')
+  assert.equal(v('http://0x7f.1/', null), false, 'hex shorthand 127.0.0.1')
+  assert.equal(v('http://[::ffff:10.0.0.1]/', null), false)
+  assert.equal(v('http://localhost:3000/', null), false)
+  assert.equal(v('http://127.0.0.1:3000/apply', null, true), false)
+  assert.equal(v('https://boards.example.com/acme/jobs/1', null, true), true)
+  assert.equal(v('https://93.184.216.34/', null), true)
+  // allowHosts given: exactly those hosts, private ones included.
+  assert.equal(v('http://127.0.0.1:3000/apply', ['127.0.0.1'], true), true)
+  assert.equal(v('http://localhost:3000/apply', ['127.0.0.1'], true), false)
+  assert.equal(v('http://localhost:3000/apply', ['127.0.0.1', 'localhost']), true)
+  assert.equal(v('http://10.0.0.1/', ['127.0.0.1']), false)
+  assert.equal(v('https://boards.example.com/', ['127.0.0.1']), false)
+  // Protocols.
+  assert.equal(v('file:///etc/passwd', null), false)
+  assert.equal(v('ftp://example.com/x', null), false)
+  assert.equal(v('blob:https://boards.example.com/1234', null), true)
+  assert.equal(v('data:image/png;base64,iVBORw0KGgo=', null), true)
+  assert.equal(v('data:image/png;base64,iVBORw0KGgo=', null, true), false, 'data: navigation')
+  assert.equal(v('data:text/html,<p>x</p>', null), false)
+  assert.equal(v('data:text/html,<p>x</p>', ['127.0.0.1'], true), false)
+  assert.equal(v('not a url', null), false)
+})
+
 // ---------- driver with fake scripts ----------
 
 let tmp = ''
@@ -262,6 +305,103 @@ test('driver: a hanging script is killed and reported failed', async () => {
   assert.ok(Date.now() - t0 < 5000)
 })
 
+test('driver: on timeout the script gets SIGTERM first and can clean up', async () => {
+  const marker = path.join(tmp, 'sigterm-marker')
+  const p = fakeScript(
+    'term.cjs',
+    `process.on('SIGTERM', () => { require('fs').writeFileSync(${JSON.stringify(marker)}, 'closed'); process.exit(0) })
+setInterval(() => {}, 1000)
+`,
+  )
+  const t0 = Date.now()
+  const r = await runAutoSubmit({
+    scriptPath: p,
+    applyUrl: 'http://127.0.0.1:9/apply',
+    pdfPath: '/nonexistent.pdf',
+    screenshotPath: path.join(tmp, 'x.png'),
+    dryRun: true,
+    timeoutMs: 300,
+    answer: neverCalled,
+    env: DRY_ENV,
+  })
+  assert.equal(r.status, 'failed')
+  assert.match(String(r.reason), /timed out/)
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'closed')
+  assert.ok(Date.now() - t0 < 4000)
+})
+
+test('driver: a script ignoring SIGTERM is SIGKILLed after the grace period', async () => {
+  const p = fakeScript('stubborn.cjs', "process.on('SIGTERM', () => {})\nsetInterval(() => {}, 1000)\n")
+  const t0 = Date.now()
+  const r = await runAutoSubmit({
+    scriptPath: p,
+    applyUrl: 'http://127.0.0.1:9/apply',
+    pdfPath: '/nonexistent.pdf',
+    screenshotPath: path.join(tmp, 'x.png'),
+    dryRun: true,
+    timeoutMs: 300,
+    answer: neverCalled,
+    env: DRY_ENV,
+  })
+  const took = Date.now() - t0
+  assert.equal(r.status, 'failed')
+  assert.match(String(r.reason), /timed out/)
+  assert.ok(took >= 5000 && took < 9000, `took ${took} ms`)
+})
+
+test('script: SIGTERM before start and stdin close exit cleanly', { skip: SKIP }, async () => {
+  const { spawn } = await import('node:child_process')
+  const run = (act: (c: ReturnType<typeof spawn>) => void) =>
+    new Promise<{ code: number | null; out: string }>((resolve) => {
+      const c = spawn(process.execPath, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...DRY_ENV } })
+      let out = ''
+      c.stdout!.on('data', (d) => (out += d))
+      c.on('close', (code) => resolve({ code, out }))
+      setTimeout(() => act(c), 300)
+    })
+  const term = await run((c) => c.kill('SIGTERM'))
+  assert.equal(term.code, 0)
+  const closed = await run((c) => c.stdin!.end())
+  assert.equal(closed.code, 0)
+  assert.match(closed.out, /"status":"failed"/)
+})
+
+test('script: SIGTERM while the browser is open closes it and reports failed', { skip: SKIP }, async () => {
+  const { spawn } = await import('node:child_process')
+  const t0 = Date.now()
+  const res = await new Promise<{ code: number | null; lines: Record<string, unknown>[] }>((resolve) => {
+    const c = spawn(process.execPath, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...DRY_ENV } })
+    const lines: Record<string, unknown>[] = []
+    let buf = ''
+    c.stdout!.on('data', (d) => {
+      buf += d
+      let i
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i)
+        buf = buf.slice(i + 1)
+        if (!line.trim()) continue
+        const msg = JSON.parse(line)
+        lines.push(msg)
+        if (msg.type === 'fields') c.kill('SIGTERM')
+      }
+    })
+    c.on('close', (code) => resolve({ code, lines }))
+    c.stdin!.write(
+      JSON.stringify({
+        type: 'start', applyUrl: base + '/select-required', pdfPath, screenshotPath: path.join(tmp, 'term.png'),
+        dryRun: true, allowHosts: ['127.0.0.1'], timeoutMs: 30000,
+      }) + '\n',
+    )
+  })
+  assert.equal(res.code, 0)
+  const result = res.lines.find((l) => l.type === 'result')
+  assert.ok(result, 'a result line was sent')
+  assert.equal(result.status, 'failed')
+  assert.match(String(result.reason), /SIGTERM/)
+  assert.ok(Date.now() - t0 < 30000)
+  assert.deepEqual(posts(), [])
+})
+
 test('driver: a script claiming "applied" during a dry run is downgraded', async () => {
   const p = fakeScript(
     'liar.cjs',
@@ -300,6 +440,13 @@ const PAGES: Record<string, string> = {
   '/captcha': 'captcha.html',
   '/login': 'login.html',
   '/select-required': 'select-required.html',
+  '/popup': 'popup.html',
+  '/apply-submit-only': 'apply-submit-only.html',
+  '/apply-link-confirm': 'apply-link-confirm.html',
+  '/applied': 'applied.html',
+  '/autosubmit-change': 'autosubmit-change.html',
+  '/autosubmit-input': 'autosubmit-input.html',
+  '/data-frame': 'data-frame.html',
 }
 
 function tinyPdf(): Buffer {
@@ -345,6 +492,34 @@ before(async () => {
           `<select id="q" name="q" required><option value="">-</option><option>Yes</option><option>No</option></select></form>`,
       )
     }
+    // Built here (not fixture files) because they name private and metadata addresses.
+    // The browser must abort every one of these before any connection is made.
+    if (u.pathname === '/private-probe') {
+      const port = (server!.address() as AddressInfo).port
+      res.writeHead(200, { 'content-type': 'text/html' })
+      return res.end(
+        `<!DOCTYPE html><img src="http://10.0.0.1/x.png" alt=""><iframe src="http://169.254.169.254/latest/meta-data/"></iframe>` +
+          `<img src="http://[::1]:${port}/v6.png" alt=""><img src="http://metadata.google.internal/x.png" alt="">` +
+          `<form><label for="q">Are you over 18? *</label>` +
+          `<select id="q" name="q" required><option value="">-</option><option>Yes</option><option>No</option></select></form>`,
+      )
+    }
+    if (u.pathname === '/redirect-private') {
+      res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' })
+      return res.end()
+    }
+    if (u.pathname === '/redirect-img-page') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      return res.end(
+        `<!DOCTYPE html><img src="/redirect-local" alt=""><form><label for="q">Are you over 18? *</label>` +
+          `<select id="q" name="q" required><option value="">-</option><option>Yes</option><option>No</option></select></form>`,
+      )
+    }
+    if (u.pathname === '/redirect-local') {
+      const port = (server!.address() as AddressInfo).port
+      res.writeHead(302, { location: `http://localhost:${port}/redirect-target.png` })
+      return res.end()
+    }
     if (u.pathname === '/recaptcha/api2/anchor') {
       res.writeHead(200, { 'content-type': 'text/html' })
       return res.end('<!DOCTYPE html><div id="recaptcha-anchor" role="checkbox">I\'m not a robot</div>')
@@ -388,7 +563,7 @@ const CACHED: Record<string, string> = {
   [questionHash('Tell us about a time you shipped something hard.')]: 'A zero-downtime migration.',
 }
 
-async function dryRun(pathname: string) {
+async function dryRun(pathname: string, opts: { allowHosts?: string[] | null } = {}) {
   let plan: ReturnType<typeof planAnswers> | null = null
   let ctxSeen: { captcha: boolean; url: string } | null = null
   const screenshotPath = path.join(tmp, `${pathname.replace(/\W/g, '') || 'page'}.png`)
@@ -400,7 +575,7 @@ async function dryRun(pathname: string) {
     pdfPath,
     screenshotPath,
     dryRun: true,
-    allowHosts: ['127.0.0.1'],
+    allowHosts: opts.allowHosts === undefined ? ['127.0.0.1'] : opts.allowHosts,
     timeoutMs: 45000,
     env,
     answer: async (fields, ctx) => {
@@ -572,6 +747,104 @@ test('allowHosts aborts requests to hosts outside the list and counts them', { s
   assert.match(String(r.result.reason), /Are you over 18\?/)
   assert.ok(r.result.blocked >= 1, `blocked=${r.result.blocked}`)
   assert.equal(requests.some((q) => q.url.startsWith('/probe.png')), false, 'blocked request never reached the server')
+  assert.deepEqual(posts(), [])
+})
+
+test('private and metadata addresses are aborted and counted (allowHosts = page host)', { skip: SKIP }, async () => {
+  const r = await dryRun('/private-probe')
+  assert.equal(r.result.status, 'needs_user')
+  assert.match(String(r.result.reason), /Are you over 18\?/)
+  // 10.0.0.1 image, 169.254.169.254 frame, [::1] image, metadata.google.internal image.
+  assert.ok(r.result.blocked >= 4, `blocked=${r.result.blocked}`)
+  assert.equal(requests.some((q) => q.url.startsWith('/v6.png')), false, '[::1] request never reached the server')
+  assert.deepEqual(posts(), [])
+})
+
+test('allowHosts null: a loopback apply URL is itself refused, nothing reaches the server', { skip: SKIP }, async () => {
+  const r = await dryRun('/greenhouse?from=null-allowhosts', { allowHosts: null })
+  assert.equal(r.result.status, 'failed')
+  assert.match(String(r.result.reason), /could not open apply URL/)
+  assert.ok(r.result.blocked >= 1, `blocked=${r.result.blocked}`)
+  assert.equal(r.plan, null)
+  assert.equal(requests.some((q) => q.url.includes('from=null-allowhosts')), false)
+})
+
+test('main-frame redirect to a metadata address is aborted', { skip: SKIP }, async () => {
+  const r = await dryRun('/redirect-private')
+  assert.equal(r.result.status, 'failed')
+  assert.match(String(r.result.reason), /could not open apply URL/)
+  assert.ok(r.result.blocked >= 1, `blocked=${r.result.blocked}`)
+  assert.equal(r.plan, null)
+})
+
+test('subresource redirect to a host outside allowHosts is aborted', { skip: SKIP }, async () => {
+  const r = await dryRun('/redirect-img-page')
+  assert.equal(r.result.status, 'needs_user')
+  assert.ok(requests.some((q) => q.url === '/redirect-local'), 'first hop was requested')
+  assert.equal(requests.some((q) => q.url.startsWith('/redirect-target.png')), false, 'redirect target never requested')
+  assert.ok(r.result.blocked >= 1, `blocked=${r.result.blocked}`)
+  assert.deepEqual(posts(), [])
+})
+
+test('popup opened on load is closed and the alert dismissed; still a dry run', { skip: SKIP }, async () => {
+  const r = await dryRun('/popup')
+  assertCommon(r, 'Submit Application')
+  assert.ok((r.result.popups ?? 0) >= 1, `popups=${r.result.popups}`)
+  assert.equal(r.result.finalUrl, base + '/popup')
+  assertFilled(r.result, { 'Full name': 'Priya Shah', Email: 'priya@example.com', Resume: '<pdf>' }, [])
+})
+
+test('Apply controls that are submit controls are never clicked', { skip: SKIP }, async () => {
+  const before = requests.length
+  const r = await dryRun('/apply-submit-only')
+  assert.equal(r.result.status, 'needs_user')
+  assert.equal(r.result.reason, 'no application form found')
+  assert.equal(r.result.submitted, false)
+  assert.equal(r.plan, null)
+  assert.deepEqual(posts(), [])
+  assert.deepEqual(
+    requests.slice(before).map((q) => q.url),
+    ['/apply-submit-only'],
+    'only the page itself was requested',
+  )
+})
+
+test('an Apply link that lands on a confirmation reports possibly submitted', { skip: SKIP }, async () => {
+  const r = await dryRun('/apply-link-confirm')
+  assert.equal(r.result.status, 'needs_user')
+  assert.equal(r.result.reason, 'An Apply button may have submitted the application; check your email')
+  assert.equal(r.result.submitted, true, 'caller must never retry')
+  assert.equal(r.plan, null)
+  assert.deepEqual(posts(), [])
+})
+
+test('fields that submit the form on change/input: blocked during a dry run', { skip: SKIP }, async () => {
+  const r = await dryRun('/autosubmit-change')
+  assertCommon(r, 'Submit Application')
+  assert.equal(r.result.finalUrl, base + '/autosubmit-change', 'no navigation')
+  assertFilled(r.result, { 'Full name': 'Priya Shah', 'How did you hear about us?': 'Company website' }, [])
+  assert.equal(requests.some((q) => q.url.startsWith('/autosubmit-change/post')), false)
+})
+
+test('single input that auto-submits (native, requestSubmit and JS submit handler): blocked', { skip: SKIP }, async () => {
+  const r = await dryRun('/autosubmit-input')
+  assert.equal(r.result.status, 'dry_run', String(r.result.reason))
+  assert.equal(r.result.submitted, false)
+  assert.equal(r.result.finalUrl, base + '/autosubmit-input', 'no navigation')
+  assertFilled(r.result, { Email: 'priya@example.com' }, [])
+  assert.deepEqual(r.result.submitControl, { found: false, text: '' })
+  // Give any late handler a moment, then confirm nothing was posted.
+  await new Promise((res) => setTimeout(res, 200))
+  assert.deepEqual(posts(), [])
+  assert.equal(requests.some((q) => q.url.startsWith('/autosubmit-input/')), false)
+})
+
+test('data:text/html frame is removed and counted; data: navigation does not happen', { skip: SKIP }, async () => {
+  const r = await dryRun('/data-frame')
+  assert.equal(r.result.status, 'dry_run', String(r.result.reason))
+  assert.ok(r.result.blocked >= 1, `blocked=${r.result.blocked}`)
+  assert.equal(r.result.finalUrl, base + '/data-frame')
+  assertFilled(r.result, { 'Full name': 'Priya Shah', Email: 'priya@example.com', Resume: '<pdf>' }, [])
   assert.deepEqual(posts(), [])
 })
 

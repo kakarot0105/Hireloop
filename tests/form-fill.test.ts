@@ -144,6 +144,119 @@ test('work authorisation and sponsorship', () => {
   assert.deepEqual(answerField(req('Do you require visa sponsorship?', 'text'), A, NOTE), val('No'))
 })
 
+test('negated authorisation and sponsorship questions are never answered from the stored value', () => {
+  const yn = { options: ['Yes', 'No'] }
+  const negated = [
+    'Do you NOT require sponsorship?',
+    'Are you not authorized to work in the US?',
+    "You don't require visa sponsorship, correct?",
+    'Do you no longer need sponsorship?',
+    'Will you never require sponsorship?',
+    'Are you unable to work in the US without sponsorship?',
+    'I cannot legally work in the UK without sponsorship',
+    'I do not require sponsorship',
+  ]
+  for (const label of negated) {
+    for (const type of ['select', 'radio'] as FieldType[]) {
+      const r = answerField(req(label, type, yn), A, NOTE)
+      assert.equal(r.kind, 'unknown', `${type}: ${label}`)
+      assert.match((r as { reason: string }).reason, /negative/)
+      // Optional: still not answered.
+      assert.equal(answerField(f(label, type, yn), A, NOTE).kind, 'unknown', `optional ${type}: ${label}`)
+    }
+    assert.equal(answerField(req(label, 'checkbox'), A, NOTE).kind, 'unknown', `checkbox: ${label}`)
+    assert.equal(answerField(req(label, 'checkbox'), { sponsorship: 'yes', workAuthorization: 'no' }, NOTE).kind, 'unknown', label)
+    assert.equal(answerField(req(label, 'text'), A, NOTE).kind, 'unknown', `text: ${label}`)
+  }
+  // A blocker when required.
+  const plan = planAnswers([req('Do you NOT require sponsorship?', 'select', { id: 'neg', ...yn })], A, NOTE, {})
+  assert.deepEqual(plan.fills, [])
+  assert.deepEqual(plan.blockers.map((b) => b.id), ['neg'])
+  // Positive wording keeps working.
+  assert.deepEqual(answerField(req('Will you now or in the future require sponsorship?', 'select', yn), A, NOTE), val('No'))
+  assert.deepEqual(answerField(req('Are you legally authorized to work in the United States?', 'radio', yn), A, NOTE), val('Yes'))
+  // "without sponsorship" is classified as sponsorship, where the stored "no" would answer "No"
+  // (inverted). Treated as negated: left for the user.
+  assert.equal(answerField(req('Are you authorized to work in the US without sponsorship?', 'select', yn), A, NOTE).kind, 'unknown')
+  // Checkbox "Will you require sponsorship": not negated; ticked only when the stored answer is yes.
+  assert.deepEqual(answerField(f('Will you require sponsorship?', 'checkbox'), { sponsorship: 'yes' }, NOTE), val('true'))
+  assert.deepEqual(answerField(f('Will you require sponsorship?', 'checkbox'), { sponsorship: 'no' }, NOTE), SKIP)
+  assert.equal(answerField(req('Will you require sponsorship?', 'checkbox'), { sponsorship: 'no' }, NOTE).kind, 'unknown')
+  assert.deepEqual(answerField(f('I am legally authorized to work in the US', 'checkbox'), A, NOTE), val('true'))
+})
+
+test('sensitive fields are never filled, never sent to AI, and checked before custom answers', () => {
+  const sensitive: [string, FieldType][] = [
+    ['Password', 'text'],
+    ['Confirm passcode', 'text'],
+    ['PIN', 'number'],
+    ['Social Security Number', 'text'],
+    ['SSN (last 4 digits)', 'text'],
+    ['National Insurance number', 'text'],
+    ['National ID', 'text'],
+    ['Passport number', 'text'],
+    ["Driver's license number", 'text'],
+    ['Driving licence number', 'text'],
+    ['Tax ID', 'text'],
+    ['Credit card', 'text'],
+    ['Debit card number', 'text'],
+    ['Card number', 'text'],
+    ['CVV', 'text'],
+    ['CVC', 'text'],
+    ['Card expiry', 'text'],
+    ['Expiration month', 'select'],
+    ['Bank account number', 'text'],
+    ['Routing number', 'text'],
+    ['Sort code', 'text'],
+    ['IBAN', 'text'],
+    ['Date of birth', 'date'],
+    ["Mother's maiden name", 'text'],
+    ['Security question', 'select'],
+    ['Answer to your security question', 'textarea'],
+  ]
+  const custom: StoredAnswers = { ...A, custom: Object.fromEntries(sensitive.map(([l]) => [l, 'leaked'])) }
+  for (const [label, type] of sensitive) {
+    const r = answerField(req(label, type, { options: type === 'select' ? ['leaked', 'Other'] : [] }), custom, NOTE)
+    assert.deepEqual(r, { kind: 'unknown', reason: `Sensitive field left for you: "${label}"` }, label)
+    assert.deepEqual(answerField(f(label, type), custom, NOTE), SKIP, `optional ${label}`)
+  }
+  // By field name too, with a harmless or empty label.
+  for (const name of ['ssn', 'dateOfBirth', 'cc_number', 'user[password]', 'bank_account', 'iban']) {
+    assert.equal(answerField(req('', 'text', { name }), custom, NOTE).kind, 'unknown', name)
+    assert.equal(answerField(req('Your details', 'text', { name }), custom, NOTE).kind, 'unknown', name)
+  }
+  // Required unclassified text questions go to AI as open, but sensitive ones never do.
+  const fields: ScannedField[] = [
+    { id: 'open', label: 'Describe a hard bug you fixed', name: 'q1', type: 'textarea', required: true, options: [] },
+    { id: 'ssn', label: 'Social Security Number', name: 'q2', type: 'text', required: true, options: [] },
+    { id: 'pp', label: 'Passport details', name: 'q3', type: 'textarea', required: true, options: [] },
+    { id: 'dob', label: 'Birth date', name: 'q4', type: 'text', required: false, options: [] },
+  ]
+  const cached = { [questionHash('Social Security Number')]: '123-45-6789' }
+  const plan = planAnswers(fields, custom, NOTE, cached)
+  assert.deepEqual(plan.open.map((x) => x.id), ['open'])
+  assert.deepEqual(plan.fills, [])
+  assert.deepEqual(plan.blockers.map((b) => [b.id, b.reason]), [
+    ['ssn', 'Sensitive field left for you: "Social Security Number"'],
+    ['pp', 'Sensitive field left for you: "Passport details"'],
+  ])
+  // Ordinary questions that only mention these topics are not sensitive.
+  const yn = { options: ['Yes', 'No'] }
+  for (const label of [
+    'Are you willing to pass a background check?',
+    'Do you hold a valid passport?',
+    "Do you have a valid driver's license?",
+    "Do you hold a current commercial driver's license?",
+    'Do you have an active security clearance?',
+    'Are you willing to undergo a credit check?',
+    'Shipping experience',
+    'Opinion on remote work',
+  ]) {
+    const r = answerField(req(label, 'select', yn), { ...A, custom: { [label]: 'Yes' } }, NOTE)
+    assert.deepEqual(r, val('Yes'), label)
+  }
+})
+
 test('demographics: stored answer, decline option, skip, unknown', () => {
   const g = { options: ['Male', 'Female', 'Decline To Self Identify'] }
   assert.deepEqual(answerField(f('Gender', 'select', g), A, NOTE), val('Decline To Self Identify'))

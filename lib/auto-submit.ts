@@ -32,6 +32,10 @@ export interface SubmitResult {
   submitControl: { found: boolean; text: string }
   /** Labels of required fields still empty or invalid after filling. */
   invalid: string[]
+  /** New pages (popups) the script closed. */
+  popups?: number
+  /** The page URL when the script finished. */
+  finalUrl?: string | null
 }
 
 export interface FilledValue {
@@ -51,6 +55,8 @@ type ChildResult = {
   filled: FilledValue[]
   submitControl: { found: boolean; text: string }
   invalid: string[]
+  popups: number
+  finalUrl: string | null
 }
 
 const NO_CONTROL = { found: false, text: '' }
@@ -72,6 +78,7 @@ export function resolveDryRun(opts: { env: Record<string, string | undefined>; a
 }
 
 const DEFAULT_TIMEOUT_MS = 120000
+const KILL_GRACE_MS = 5000
 const STATUSES = new Set(['applied', 'dry_run', 'needs_user', 'failed'])
 
 export function runAutoSubmit(input: SubmitInput): Promise<SubmitResult> {
@@ -106,15 +113,19 @@ export function runAutoSubmit(input: SubmitInput): Promise<SubmitResult> {
       if (!child.stdin.destroyed && child.stdin.writable) child.stdin.write(JSON.stringify(obj) + '\n')
     }
 
+    // SIGTERM first so the script can close Chromium; SIGKILL after a grace period.
+    let graceTimer: ReturnType<typeof setTimeout> | null = null
     const killTimer = setTimeout(() => {
       killedForTimeout = true
-      child.kill('SIGKILL')
+      child.kill('SIGTERM')
+      graceTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS)
     }, timeoutMs + Math.min(15000, Math.max(1000, timeoutMs)))
 
     const done = (r: SubmitResult) => {
       if (settled) return
       settled = true
       clearTimeout(killTimer)
+      if (graceTimer) clearTimeout(graceTimer)
       resolve(r)
     }
 
@@ -144,6 +155,8 @@ export function runAutoSubmit(input: SubmitInput): Promise<SubmitResult> {
           filled: result.filled,
           submitControl: result.submitControl,
           invalid: result.invalid,
+          popups: result.popups,
+          finalUrl: result.finalUrl,
         })
       }
       const why = killedForTimeout ? 'script timed out' : `script ended without a result (${exitInfo})`
@@ -206,6 +219,8 @@ export function runAutoSubmit(input: SubmitInput): Promise<SubmitResult> {
               ? (msg.submitControl as { found: boolean; text: string })
               : NO_CONTROL,
           invalid: Array.isArray(msg.invalid) ? (msg.invalid as string[]) : [],
+          popups: typeof msg.popups === 'number' ? msg.popups : 0,
+          finalUrl: typeof msg.finalUrl === 'string' ? msg.finalUrl : null,
         }
         // A dry run must never come back as applied.
         if (dryRun && result.status === 'applied') {

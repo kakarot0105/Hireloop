@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apply (single-input fixture that auto-submits as you type)</title>
+</head>
+<body>
+<form id="f" action="/autosubmit-input/post" method="post">
+  <label for="email">Email *</label>
+  <input id="email" type="email" name="email" required
+    oninput="this.form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); this.form.submit()"
+    onchange="this.form.requestSubmit()">
+</form>
+<script>
+  document.getElementById('f').addEventListener('submit', function (e) {
+    e.preventDefault()
+    fetch('/autosubmit-input/ajax', { method: 'POST', body: 'email=' + encodeURIComponent(this.email.value) })
+  })
+</script>
+</body>
+</html>

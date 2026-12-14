@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apply (fixture whose fields submit the form on change and input)</title>
+</head>
+<body>
+<form id="f" action="/autosubmit-change/post" method="post">
+  <label for="name">Full name *</label>
+  <input id="name" name="name" required oninput="this.form.requestSubmit()">
+  <label for="heard">How did you hear about us? *</label>
+  <select id="heard" name="heard" required onchange="this.form.submit()">
+    <option value="">Select...</option><option>Company website</option><option>Job board</option>
+  </select>
+  <button type="submit">Submit Application</button>
+</form>
+</body>
+</html>

@@ -29,8 +29,26 @@
  *   - A login or sign-up wall (login-like URL or a password field) => needs_user "login".
  *     Password fields are never scanned or filled.
  *   - Plain Playwright defaults: no stealth, no user-agent or fingerprint changes.
- *   - allowHosts: when an array, every request to another host is aborted and counted.
+ *   - Every request goes through one route handler (see requestVerdict), aborted ones
+ *     are counted in "blocked":
+ *       * only http(s), blob: and non-navigation data:image/... URLs are allowed;
+ *       * allowHosts, when an array, is the complete list of hosts that may be reached;
+ *       * private, loopback, link-local, metadata and other reserved IP literals and
+ *         localhost / *.localhost / *.local / *.internal are always aborted unless
+ *         the host is in allowHosts;
+ *       * redirects are checked hop by hop (Playwright does not route redirect hops).
+ *     A public hostname that RESOLVES to a private IP (DNS rebinding) is not caught
+ *     here; the caller checks DNS for the initial apply host only.
+ *   - New pages (popups) are closed at once; downloads are refused; no permissions;
+ *     dialogs are dismissed; service workers are blocked.
+ *   - Form submission is blocked in every frame (submit events and form.submit /
+ *     requestSubmit) until just before the one live submit click; in a dry run it
+ *     stays blocked throughout.
+ *   - The "Apply" button that reveals a form is only ever a link, [role=button] or
+ *     button[type=button]; never a submit control. If clicking it shows a
+ *     confirmation, the result is needs_user with submitted: true.
  *   - The submit control is clicked at most once; there are no retries.
+ *   - SIGTERM, SIGINT, or the parent closing stdin after answers: browser closed, exit.
  */
 'use strict'
 
@@ -56,6 +74,10 @@ function send(obj) {
 const queue = []
 const waiters = []
 let stdinClosed = false
+// Set by main(): closes the browser and exits. Called on SIGTERM/SIGINT and when
+// the parent goes away after answering.
+let shutdownHook = null
+let parentGoneMatters = false
 function listenStdin() {
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (line) => {
@@ -75,7 +97,139 @@ rl.on('line', (line) => {
 rl.on('close', () => {
   stdinClosed = true
   while (waiters.length) waiters.shift()(null)
+  // Before answers, main() sees the null message and finishes on its own.
+  setTimeout(() => {
+    if (parentGoneMatters && shutdownHook) shutdownHook('parent closed the connection')
+  }, 0)
 })
+}
+
+// ---- request policy (pure) ----
+
+function parseIPv4(h) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+  if (!m) return null
+  const a = m.slice(1).map(Number)
+  return a.every((n) => n <= 255) ? a : null
+}
+
+function ipv4Reserved(a) {
+  const [x, y, z] = a
+  return (
+    x === 0 || x === 10 || x === 127 ||
+    (x === 100 && y >= 64 && y <= 127) || // carrier-grade NAT
+    (x === 169 && y === 254) || // link-local, cloud metadata
+    (x === 172 && y >= 16 && y <= 31) ||
+    (x === 192 && y === 168) ||
+    (x === 192 && y === 0 && (z === 0 || z === 2)) ||
+    (x === 198 && (y === 18 || y === 19)) ||
+    (x === 198 && y === 51 && z === 100) ||
+    (x === 203 && y === 0 && z === 113) ||
+    x >= 224 // multicast, reserved, broadcast
+  )
+}
+
+function expandIPv6(h) {
+  let s = h.split('%')[0]
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(s)
+  if (v4) {
+    const a = parseIPv4(v4[1])
+    if (!a) return null
+    s = s.slice(0, -v4[1].length) + ((a[0] << 8) | a[1]).toString(16) + ':' + ((a[2] << 8) | a[3]).toString(16)
+  }
+  const parts = s.split('::')
+  if (parts.length > 2) return null
+  const head = parts[0] ? parts[0].split(':') : []
+  const tail = parts.length === 2 && parts[1] ? parts[1].split(':') : []
+  const gap = parts.length === 2 ? 8 - head.length - tail.length : 0
+  if (gap < 0) return null
+  const all = head.concat(Array(gap).fill('0'), tail)
+  if (all.length !== 8) return null
+  const nums = all.map((x) => (/^[0-9a-f]{1,4}$/.test(x) ? parseInt(x, 16) : NaN))
+  return nums.some((n) => Number.isNaN(n)) ? null : nums
+}
+
+function ipv6Reserved(h) {
+  const n = expandIPv6(h)
+  if (!n) return true // unparsable literal: refuse
+  const v4At = (i) => [n[i] >> 8, n[i] & 255, n[i + 1] >> 8, n[i + 1] & 255]
+  if (n.slice(0, 6).every((x) => x === 0)) return true // ::, ::1, ::a.b.c.d
+  if (n.slice(0, 5).every((x) => x === 0) && n[5] === 0xffff) return ipv4Reserved(v4At(6)) // ::ffff:a.b.c.d
+  if (n[0] === 0x64 && n[1] === 0xff9b) return true // NAT64
+  if (n[0] === 0x2002) return ipv4Reserved(v4At(1)) // 6to4
+  if (n[0] === 0x2001 && n[1] === 0x0db8) return true // documentation
+  if (n[0] === 0x0100 && n[1] === 0 && n[2] === 0 && n[3] === 0) return true // discard
+  if ((n[0] & 0xfe00) === 0xfc00) return true // unique local
+  if ((n[0] & 0xffc0) === 0xfe80 || (n[0] & 0xffc0) === 0xfec0) return true // link/site-local
+  if ((n[0] & 0xff00) === 0xff00) return true // multicast
+  return false
+}
+
+/** Pure: is this hostname a private/reserved IP literal or a local-only name? */
+function isPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!h) return true
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true
+  const v4 = parseIPv4(h)
+  if (v4) return ipv4Reserved(v4)
+  if (h.includes(':')) return ipv6Reserved(h)
+  return false
+}
+
+function normHost(h) {
+  return String(h || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+}
+
+/**
+ * Pure: may the browser load this URL?
+ * allowHosts: string[] (the only reachable hosts) or null (any public host).
+ * Returns { allow: boolean, why: string }.
+ */
+function requestVerdict(rawUrl, allowHosts, isNavigation) {
+  let u
+  try {
+    u = new URL(String(rawUrl || ''))
+  } catch {
+    return { allow: false, why: 'unparsable url' }
+  }
+  if (u.protocol === 'blob:') return { allow: true, why: '' }
+  if (u.protocol === 'data:') {
+    if (!isNavigation && /^data:image\//i.test(u.href)) return { allow: true, why: '' }
+    return { allow: false, why: 'data: url' }
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { allow: false, why: 'protocol ' + u.protocol }
+  const host = normHost(u.hostname)
+  if (allowHosts && allowHosts.includes(host)) return { allow: true, why: '' }
+  if (allowHosts) return { allow: false, why: 'host not allowed: ' + host }
+  if (isPrivateHost(host)) return { allow: false, why: 'private or local address: ' + host }
+  return { allow: true, why: '' }
+}
+
+// Runs in every frame before page scripts (addInitScript). Blocks submit events
+// and form.submit()/requestSubmit() unless window[key] === true. The key is a
+// per-run random name held in this closure, so page code cannot unlock it.
+function submitGuard(key) {
+  const allowed = () => window[key] === true
+  window.addEventListener(
+    'submit',
+    (e) => {
+      if (allowed()) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    },
+    true,
+  )
+  const P = HTMLFormElement.prototype
+  const submit = P.submit
+  const requestSubmit = P.requestSubmit
+  P.submit = function () {
+    if (allowed()) return submit.call(this)
+  }
+  if (requestSubmit) {
+    P.requestSubmit = function () {
+      if (allowed()) return requestSubmit.apply(this, arguments)
+    }
+  }
 }
 function nextMessage() {
   if (queue.length) return Promise.resolve(queue.shift())
@@ -310,20 +464,36 @@ async function scan(page) {
   return withTimeout(page.evaluate(scanInPage), 10000, [])
 }
 
+/**
+ * Click an "Apply" control that reveals the form. Only links, [role=button] that is
+ * not a <button>/<input>, and button[type=button]: never a submit control.
+ * Returns { clicked, confirmed }; confirmed means the page now shows a confirmation.
+ */
 async function clickApplyOnce(page) {
   const re = /^\s*(apply|apply now|apply for this (job|position|role)|apply to this job|start (your )?application|i'?m interested)\s*$/i
-  const loc = page.locator('a, button, [role="button"], input[type="submit"], input[type="button"]').filter({ hasText: re })
+  const loc = page.locator('a, [role="button"]:not(button):not(input), button[type="button"]').filter({ hasText: re })
   const count = await withTimeout(loc.count(), 5000, 0)
   for (let i = 0; i < count; i++) {
     const el = loc.nth(i)
     if (!(await withTimeout(el.isVisible(), 2000, false))) continue
+    const before = await pageState(page)
     log('clicking apply control')
     await el.click({ timeout: 5000 })
     await withTimeout(page.waitForLoadState('domcontentloaded'), 10000, null)
     await withTimeout(page.waitForLoadState('networkidle'), 5000, null)
-    return true
+    const after = await pageState(page)
+    const out = classifyOutcome({
+      urlBefore: before.url,
+      urlAfter: after.url,
+      bodyTextBefore: before.text,
+      bodyText: after.text,
+      invalidCount: 0,
+      errorText: '',
+      captcha: false,
+    })
+    return { clicked: true, confirmed: out.status === 'applied' }
   }
-  return false
+  return { clicked: false, confirmed: false }
 }
 
 async function fillOne(page, fill, field, pdfPath) {
@@ -399,15 +569,24 @@ async function main() {
   let browser = null
   let page = null
   let blocked = 0
+  let popups = 0
   let submitted = false
   let done = false
   let report = { filled: [], submitControl: { found: false, text: '' }, invalid: [] }
+  const guardKey = '__hl_' + require('crypto').randomBytes(12).toString('hex')
 
-  async function finish(status, reason) {
+  async function finish(status, reason, quick) {
     if (done) return
     done = true
+    if (quick) setTimeout(() => process.exit(0), 4500).unref()
     let shot = null
-    if (page && screenshotPath) {
+    let finalUrl = null
+    try {
+      finalUrl = page ? page.url() : null
+    } catch {
+      /* closed */
+    }
+    if (page && screenshotPath && !quick) {
       try {
         fs.mkdirSync(path.dirname(screenshotPath), { recursive: true })
         await withTimeout(page.screenshot({ path: screenshotPath, fullPage: true, timeout: 8000 }), 9000, null)
@@ -416,7 +595,7 @@ async function main() {
         log('screenshot failed:', e && e.message)
       }
     }
-    if (browser) await withTimeout(browser.close(), 5000, null)
+    if (browser) await withTimeout(browser.close(), quick ? 3000 : 5000, null)
     send({
       type: 'result',
       status,
@@ -424,12 +603,20 @@ async function main() {
       screenshot: shot,
       submitted,
       blocked,
+      popups,
+      finalUrl,
       filled: report.filled,
       submitControl: report.submitControl,
       invalid: report.invalid,
     })
     process.stdout.write('', () => process.exit(0))
     setTimeout(() => process.exit(0), 2000).unref()
+  }
+
+  shutdownHook = (why) => {
+    log('shutting down:', why)
+    if (submitted) finish('needs_user', why + ' after clicking submit; outcome unknown', true)
+    else finish('failed', why, true)
   }
 
   const hardTimer = setTimeout(() => {
@@ -450,32 +637,84 @@ async function main() {
 
     const { chromium } = resolvePlaywright()
     browser = await chromium.launch({ headless: true })
-    const context = await browser.newContext()
-    if (allowHosts) {
-      await context.route('**/*', (route) => {
-        let host = ''
-        let proto = ''
+    const context = await browser.newContext({ acceptDownloads: false, permissions: [], serviceWorkers: 'block' })
+    const refuse = (what, why) => {
+      blocked++
+      log('blocked', what, '-', why)
+    }
+    // Always installed (allowHosts or not). See requestVerdict.
+    await context.route('**/*', async (route) => {
+      try {
+        const req = route.request()
+        const nav = req.isNavigationRequest()
+        const v = requestVerdict(req.url(), allowHosts, nav)
+        if (!v.allow) {
+          refuse('request', v.why)
+          return await route.abort('blockedbyclient')
+        }
+        const method = req.method()
+        if (method !== 'GET' && method !== 'HEAD') return await route.continue()
+        // Playwright never routes redirect hops, so fetch without following redirects,
+        // check the Location here, and let the browser follow the fulfilled 3xx as a new,
+        // routed request. (Non-GET requests are continued: their bodies, e.g. file
+        // uploads, cannot be refetched; a redirect after a live POST is not re-checked.)
+        let resp
         try {
-          const u = new URL(route.request().url())
-          host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-          proto = u.protocol
-        } catch {
-          /* unparsable: block */
+          resp = await route.fetch({ maxRedirects: 0, timeout: 30000 })
+        } catch (e) {
+          log('fetch failed:', e && e.message ? e.message.split('\n')[0] : e)
+          return await route.abort('failed')
         }
-        if ((proto === 'http:' || proto === 'https:') && !allowHosts.includes(host)) {
-          blocked++
-          log('blocked request to', host || '(unknown)')
-          return route.abort('blockedbyclient')
+        const status = resp.status()
+        const location = resp.headers()['location']
+        if (status >= 300 && status < 400 && location) {
+          let target = ''
+          try {
+            target = new URL(location, req.url()).href
+          } catch {
+            /* unparsable: refused below */
+          }
+          const rv = requestVerdict(target, allowHosts, nav)
+          if (!rv.allow) {
+            refuse('redirect', rv.why)
+            return await route.abort('blockedbyclient')
+          }
         }
-        if (proto !== 'http:' && proto !== 'https:' && proto !== 'data:' && proto !== 'blob:') {
-          blocked++
-          return route.abort('blockedbyclient')
+        return await route.fulfill({ response: resp })
+      } catch (e) {
+        log('route error:', e && e.message ? e.message.split('\n')[0] : e)
+      }
+    })
+    if (typeof context.routeWebSocket === 'function') {
+      await context.routeWebSocket(/.*/, (ws) => {
+        const v = requestVerdict(String(ws.url()).replace(/^ws(s?):/i, 'http$1:'), allowHosts, false)
+        if (!v.allow) {
+          refuse('websocket', v.why)
+          return ws.close()
         }
-        return route.continue()
+        ws.connectToServer()
       })
     }
+    await context.addInitScript(submitGuard, guardKey)
+    // Popups and any other new page: closed at once.
+    context.on('page', (p) => {
+      if (page && p !== page) {
+        popups++
+        log('closing popup')
+        p.close().catch(() => {})
+      }
+    })
     page = await context.newPage()
     page.on('dialog', (d) => d.dismiss().catch(() => {}))
+    // data: frames (e.g. data:text/html iframes) are never routed: remove them.
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame() || !/^data:/i.test(frame.url())) return
+      refuse('frame', 'data: url')
+      frame
+        .frameElement()
+        .then((h) => h.evaluate((el) => el.remove()))
+        .catch(() => {})
+    })
 
     try {
       await page.goto(applyUrl, { waitUntil: 'domcontentloaded', timeout: Math.min(30000, timeoutMs) })
@@ -495,10 +734,16 @@ async function main() {
     let fields = await scan(page)
     if (fields.length === 0) {
       let clicked = false
+      let confirmed = false
       try {
-        clicked = await clickApplyOnce(page)
+        ;({ clicked, confirmed } = await clickApplyOnce(page))
       } catch (e) {
         log('apply click failed:', e && e.message)
+      }
+      if (confirmed) {
+        // Never retried: the caller must treat this as possibly submitted.
+        submitted = true
+        return finish('needs_user', 'An Apply button may have submitted the application; check your email')
       }
       if (clicked) {
         if (await loginCheck()) return finish('needs_user', 'login')
@@ -519,6 +764,8 @@ async function main() {
     if (msg.type === 'abort') return finish('needs_user', msg.reason || 'aborted')
     if (msg.type !== 'answers' || !Array.isArray(msg.fills)) return finish('failed', 'bad answers message')
 
+    parentGoneMatters = true
+    if (stdinClosed) return shutdownHook('parent closed the connection')
     const byId = new Map(fields.map((f) => [f.id, f]))
     for (const fill of msg.fills) {
       const field = byId.get(fill && fill.id)
@@ -549,6 +796,8 @@ async function main() {
 
     const before = await pageState(page)
     submitted = true
+    // Lift the submit guard for this one click (live runs only; a dry run returned above).
+    await withTimeout(page.evaluate((k) => { window[k] = true }, guardKey), 3000, null)
     log('clicking submit')
     try {
       await submit.click({ timeout: 5000, noWaitAfter: true })
@@ -715,9 +964,16 @@ async function pageState(page) {
   return { url, captcha, text: info.text, formPresent: info.formPresent, invalidCount: info.invalidCount, errors: info.errors }
 }
 
-module.exports = { classifyOutcome, isLoginUrl, isCaptchaUrl, isCaptchaText, CONFIRM_TEXT }
+module.exports = { classifyOutcome, isLoginUrl, isCaptchaUrl, isCaptchaText, isPrivateHost, requestVerdict, CONFIRM_TEXT }
 
 if (require.main === module) {
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, () => {
+      log('received', sig)
+      if (shutdownHook) shutdownHook('terminated by ' + sig)
+      else process.exit(0)
+    })
+  }
   listenStdin()
   main().catch((e) => {
     log('fatal:', e && e.stack ? e.stack : e)

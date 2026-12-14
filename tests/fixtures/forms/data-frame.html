@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apply (fixture with a data:text/html frame and a data: navigation)</title>
+</head>
+<body>
+<form action="/data-frame/submit" method="post" enctype="multipart/form-data">
+  <label for="name">Full name *</label><input id="name" name="name" required>
+  <label for="email">Email *</label><input id="email" type="email" name="email" required>
+  <label for="resume">Resume *</label><input id="resume" type="file" name="resume" required>
+  <button type="submit">Submit Application</button>
+</form>
+<iframe id="d" title="promo" src="data:text/html,<p>data frame</p><form method=post action=/data-frame/frame-post></form>"></iframe>
+<script>
+  setTimeout(function () {
+    try { location.href = 'data:text/html,<p>replaced</p>' } catch (e) {}
+  }, 50)
+</script>
+</body>
+</html>
