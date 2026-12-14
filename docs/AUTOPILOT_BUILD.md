@@ -222,6 +222,32 @@ a digest test checks the HTML for the three groups.
 **Done when:** the page builds, the hero adds under 15 kB of JavaScript, and
 the still fallback works.
 
+## Phase 7 (optional): Rust job-fetching service
+
+Attempt this only after Phases 0 to 6 are committed, pushed and passing. If it
+is not finished and passing, leave it out of the branch (or behind the flag
+below, off) and say so in the report. It must never break the TypeScript app.
+
+- New folder `scout/`: a small Rust service (axum, tokio, reqwest, serde).
+  One binary, no database access.
+- `GET /health`, and `POST /jobs` taking `{boards: [{ats, token}]}` and
+  returning the same normalised job shape as `lib/job-sources.ts`. It fetches
+  all boards in parallel with a per-board 20 s timeout, one retry, and a
+  30-minute in-memory cache. A failed board returns an error entry, not a
+  failed request.
+- Port the three feed parsers and `matchScore`. Reuse the Phase 3 sample feeds
+  as Rust test fixtures so both implementations are checked against the same
+  inputs and produce the same output.
+- Wire-up: when `SCOUT_URL` is set, `lib/job-sources.ts` calls the service and
+  falls back to the TypeScript fetchers on any error. When unset, behaviour is
+  unchanged. This is the only change to the app.
+- Scope limit: job fetching only. Do not port AI calls, tailoring, form
+  filling or the UI to Rust.
+
+**Done when:** `cargo build --release` and `cargo test` pass, the parity tests
+match the TypeScript output on the shared fixtures, and the app's own checks
+still pass with `SCOUT_URL` unset.
+
 ## Report at the end
 
 List what was built, what was verified and how, and what was not verified.
