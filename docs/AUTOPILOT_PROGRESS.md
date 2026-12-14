@@ -10,7 +10,7 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 | 0 Setup | done |
 | 1 AI router | done |
 | 2 ATS engine | done |
-| 3 Job sources | in progress |
+| 3 Job sources | done |
 | 4 Automatic submit | in progress |
 | 5 Onboarding, keys, dashboard, email | not started |
 | 6 Landing page | in progress |
@@ -85,6 +85,27 @@ Unverified: prompt behaviour with a real model; keyword extraction tuned on
 the fixture job posts only. A skill that is in neither the dictionary nor the
 job post cannot be detected. An independent review was cut off by a usage
 limit and is still to do.
+
+## Phase 3: job sources (done)
+
+Files: `lib/job-sources.ts`, `tests/job-sources.test.ts`,
+`tests/fixtures/feeds/` (one recorded feed per ATS, golden outputs,
+`match-cases.json` for the Phase 7 port), `app/api/autopilot/boards/route.ts`,
+`migrations/006_autopilot_boards_seed.sql`.
+
+Checked:
+- `node --experimental-strip-types --test tests/job-sources.test.ts`: 24 pass
+  (parsers against goldens, malformed input, HTML to text, token validation,
+  16 match-score cases for role, location and seniority, 30-minute cache,
+  one failed board does not fail the batch).
+- Starter list: 31 boards (17 Greenhouse, 6 Lever, 8 Ashby), each fetched once
+  on 2026-12-14 and returning jobs; 404s and empty boards dropped.
+- Seed applied twice to the test database: 31 rows, then 0.
+- `npx tsc --noEmit`, `npm run build`, `npm test` pass.
+
+Unverified: the boards route was not exercised with a real session; board
+contents change over time. Ashby `isRemote` is ignored when `workplaceType`
+is present, because real feeds set it on hybrid jobs.
 
 ## Work in the tree that is not committed yet
 

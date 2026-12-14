@@ -1,0 +1,98 @@
+[
+  {
+    "name": "role match in a wanted location",
+    "job": { "title": "Frontend Engineer", "location": "San Francisco, CA" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": ["senior", "staff", "principal", "lead", "intern", "director"] },
+    "expected": 100
+  },
+  {
+    "name": "equivalences: front-end and developer",
+    "job": { "title": "Front-End Developer", "location": "San Francisco, CA" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": ["senior", "staff", "principal", "lead", "intern", "director"] },
+    "expected": 100
+  },
+  {
+    "name": "role mismatch in a wanted location",
+    "job": { "title": "Account Executive", "location": "San Francisco, CA" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": ["senior", "staff", "principal", "lead", "intern", "director"] },
+    "expected": 45
+  },
+  {
+    "name": "half the role tokens",
+    "job": { "title": "Backend Engineer", "location": "San Francisco, CA" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 58
+  },
+  {
+    "name": "two of three role tokens",
+    "job": { "title": "Machine Learning Scientist", "location": "New York, NY" },
+    "prefs": { "targetRole": "Machine Learning Engineer", "locations": ["New York"], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 69
+  },
+  {
+    "name": "wrong location",
+    "job": { "title": "Frontend Engineer", "location": "London, UK" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 55
+  },
+  {
+    "name": "remote job, remote allowed",
+    "job": { "title": "Frontend Engineer", "location": "Hong Kong (Remote)" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["New York"], "remoteOk": true, "excludeSeniority": [] },
+    "expected": 100
+  },
+  {
+    "name": "remote job, remote not allowed",
+    "job": { "title": "Frontend Engineer", "location": "Hong Kong (Remote)" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["New York"], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 55
+  },
+  {
+    "name": "excluded seniority word",
+    "job": { "title": "Senior Frontend Engineer", "location": "San Francisco, CA" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": ["senior", "staff", "principal", "lead", "intern", "director"] },
+    "expected": 50
+  },
+  {
+    "name": "seniority words match on token boundaries only",
+    "job": { "title": "Frontend Engineer, Leadership Tools", "location": "San Francisco, CA" },
+    "prefs": { "targetRole": "Frontend Engineer", "locations": ["San Francisco"], "remoteOk": false, "excludeSeniority": ["lead", "intern"] },
+    "expected": 100
+  },
+  {
+    "name": "multi-word excluded seniority",
+    "job": { "title": "Vice President, Sales", "location": "New York, NY" },
+    "prefs": { "targetRole": "Sales", "locations": ["New York"], "remoteOk": false, "excludeSeniority": ["vice president"] },
+    "expected": 50
+  },
+  {
+    "name": "seniority word in the target role is ignored",
+    "job": { "title": "Product Manager", "location": "New York, NY" },
+    "prefs": { "targetRole": "Senior Product Manager", "locations": ["New York"], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 100
+  },
+  {
+    "name": "no locations and no remote means anywhere",
+    "job": { "title": "Data Scientist", "location": "Tokyo" },
+    "prefs": { "targetRole": "Data Scientist", "locations": [], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 100
+  },
+  {
+    "name": "no locations with remote only accepts remote jobs",
+    "job": { "title": "Data Scientist", "location": "Tokyo" },
+    "prefs": { "targetRole": "Data Scientist", "locations": [], "remoteOk": true, "excludeSeniority": [] },
+    "expected": 55
+  },
+  {
+    "name": "short location matches whole tokens only",
+    "job": { "title": "Data Scientist", "location": "Australia" },
+    "prefs": { "targetRole": "Data Scientist", "locations": ["US"], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 55
+  },
+  {
+    "name": "empty target role never matches on title",
+    "job": { "title": "Data Scientist", "location": "Tokyo" },
+    "prefs": { "targetRole": "", "locations": [], "remoteOk": false, "excludeSeniority": [] },
+    "expected": 45
+  }
+]
