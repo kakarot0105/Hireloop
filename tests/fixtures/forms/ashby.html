@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Product Engineer @ Acme (fixture)</title>
+<!-- Local test fixture shaped like an Ashby hosted form: aria-labelledby, radio groups, hidden file input,
+     confirmation replaces the form in place. No external resources. -->
+<style>body{font-family:sans-serif;max-width:640px;margin:2em auto}.field{margin:1em 0}.label{font-weight:600}
+.sr{position:absolute;opacity:0;width:1px;height:1px;overflow:hidden}.err{color:#b00}</style>
+</head>
+<body>
+<div id="app">
+<form id="ashby-form" novalidate>
+  <div class="field"><div id="l-name" class="label">Name<span>*</span></div>
+    <input id="f-name" name="_systemfield_name" aria-labelledby="l-name" aria-required="true"></div>
+  <div class="field"><div id="l-email" class="label">Email<span>*</span></div>
+    <input id="f-email" type="email" name="_systemfield_email" aria-labelledby="l-email" aria-required="true"></div>
+  <div class="field"><div id="l-phone" class="label">Phone Number</div>
+    <input id="f-phone" type="tel" name="f3a" aria-labelledby="l-phone"></div>
+  <div class="field"><div id="l-resume" class="label">Resume<span>*</span></div>
+    <input id="f-resume" class="sr" type="file" name="_systemfield_resume" aria-labelledby="l-resume" aria-required="true">
+    <button type="button" onclick="document.getElementById('f-resume').click()">Upload File</button></div>
+  <div class="field"><div id="l-li" class="label">LinkedIn Profile</div>
+    <input id="f-li" name="f4b" aria-labelledby="l-li"></div>
+  <div class="field"><div id="l-gh" class="label">GitHub</div>
+    <input id="f-gh" name="f5c" aria-labelledby="l-gh"></div>
+  <div class="field"><div id="l-ref" class="label">Email of a reference</div>
+    <input id="f-ref" type="email" name="f6d" aria-labelledby="l-ref"></div>
+  <div class="field" role="radiogroup" aria-labelledby="l-auth" aria-required="true">
+    <div id="l-auth" class="label">Are you legally authorized to work in the United States?<span>*</span></div>
+    <label><input type="radio" name="f7e" value="a"> Yes</label>
+    <label><input type="radio" name="f7e" value="b"> No</label></div>
+  <div class="field" role="radiogroup" aria-labelledby="l-sp" aria-required="true">
+    <div id="l-sp" class="label">Will you require visa sponsorship?<span>*</span></div>
+    <label><input type="radio" name="f8f" value="a"> Yes</label>
+    <label><input type="radio" name="f8f" value="b"> No</label></div>
+  <div class="field"><div id="l-open" class="label">Tell us about a time you shipped something hard.<span>*</span></div>
+    <textarea id="f-open" name="f9g" aria-labelledby="l-open" aria-required="true"></textarea></div>
+  <div class="field"><div id="l-gender" class="label">What is your gender identity?</div>
+    <select id="f-gender" name="f10h" aria-labelledby="l-gender">
+      <option value="">Select...</option><option>Woman</option><option>Man</option><option>Non-binary</option><option>I don't wish to answer</option>
+    </select></div>
+  <div class="field"><input type="checkbox" id="f-privacy" name="f11i" aria-labelledby="l-privacy" aria-required="true">
+    <span id="l-privacy">I acknowledge the Candidate Privacy Notice<span>*</span></span></div>
+  <div class="field"><input type="checkbox" id="f-mkt" name="f12j" aria-labelledby="l-mkt">
+    <span id="l-mkt">Keep me updated about future opportunities (talent community)</span></div>
+  <p id="errors" class="err" role="alert" hidden></p>
+  <button type="submit">Submit Application</button>
+</form>
+</div>
+<script>
+  document.getElementById('ashby-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var form = e.target, missing = [];
+    form.querySelectorAll('[aria-required="true"]').forEach(function (el) {
+      var empty = el.type === 'checkbox' ? !el.checked : el.type === 'file' ? !el.files.length : !el.value;
+      if (el.getAttribute('role') === 'radiogroup') empty = !el.querySelector('input:checked');
+      if (empty) { missing.push(el); el.setAttribute('aria-invalid', 'true'); }
+    });
+    if (missing.length) {
+      var p = document.getElementById('errors'); p.hidden = false; p.textContent = 'This field is required';
+      return;
+    }
+    fetch('/ashby/submit', { method: 'POST', body: new FormData(form) }).then(function () {
+      document.getElementById('app').innerHTML =
+        '<h2>Thank you for applying!</h2><p>Your application was successfully submitted.</p>';
+    });
+  });
+</script>
+</body>
+</html>

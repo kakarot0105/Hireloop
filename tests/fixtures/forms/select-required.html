@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apply (fixture with an unanswerable required select)</title>
+</head>
+<body>
+<form action="/select-required/submit" method="post" enctype="multipart/form-data">
+  <label for="name">Full name *</label><input id="name" name="name" required>
+  <label for="email">Email *</label><input id="email" type="email" name="email" required>
+  <label for="resume">Resume *</label><input id="resume" type="file" name="resume" required>
+  <label for="cdl">Do you hold a current commercial driver's license? *</label>
+  <select id="cdl" name="cdl" required>
+    <option value="">Select...</option><option value="y">Yes</option><option value="n">No</option>
+  </select>
+  <button type="submit">Submit</button>
+</form>
+</body>
+</html>

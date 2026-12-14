@@ -11,7 +11,7 @@ Status values: `done`, `in progress`, `blocked`, `not started`.
 | 1 AI router | done |
 | 2 ATS engine | done |
 | 3 Job sources | done |
-| 4 Automatic submit | in progress |
+| 4 Automatic submit | done |
 | 5 Onboarding, keys, dashboard, email | not started |
 | 6 Landing page | in progress |
 | 7 Rust job-fetching service (optional) | not started |
@@ -106,6 +106,34 @@ Checked:
 Unverified: the boards route was not exercised with a real session; board
 contents change over time. Ashby `isRemote` is ignored when `workplaceType`
 is present, because real feeds set it on hybrid jobs.
+
+## Phase 4: automatic submit (done)
+
+Files: `lib/form-fill.ts`, `lib/auto-submit.ts`, `career-ops/auto-submit.cjs`,
+`lib/resume-pdf.ts` (moved out of the generate-pdf route, now HTML-escaped),
+`lib/autopilot.ts` (pure orchestration), `lib/autopilot-server.ts` (Postgres
+wiring), `app/api/autopilot/run/route.ts`, `migrations/007_autopilot_run.sql`,
+cron line in `scripts/setup-cron.sh`, tests and `tests/fixtures/forms/`.
+
+Checked:
+- `tests/form-fill.test.ts` + `tests/auto-submit.test.ts`: 34 pass. The script
+  fills the Greenhouse-, Lever- and Ashby-style fixture pages on 127.0.0.1 in
+  dry run (values read back, PDF attached); CAPTCHA frame, login redirect and
+  unanswered required select give `needs_user`; the fixture server saw no POST.
+- `tests/autopilot.test.ts`: 41 pass (cap, cooldown, blocklist, one job per
+  company, quota stop leaves rows queued, zero AI calls on re-run, form-answer
+  cache, unconfirmed submits never retried, digest once a day).
+- `npm run test:integration` (Postgres 16): 8 pass, including one end-to-end
+  dry-run application through the real tailor, PDF render and browser script
+  against a local fixture with no network, and a second run with zero AI calls.
+- Migration 007 applied twice without errors.
+- `npx tsc --noEmit`, `npm run build`, `npm test` (168 tests) pass.
+
+Unverified: the live submit path (click, wait, read confirmation) has never
+run; by rule no test turns dry run off. Real ATS form markup, iframe-embedded
+forms and custom dropdowns are not handled or tested. Dry runs count against
+the daily cap and become `needs_user` rows. Independent safety review of the
+submit script was cut off by a usage limit and is still to do.
 
 ## Work in the tree that is not committed yet
 
