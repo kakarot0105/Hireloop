@@ -1,0 +1,82 @@
+# Autopilot build progress
+
+Work order: `docs/AUTOPILOT_BUILD.md`. Branch: `autopilot`. Nothing here touches
+`main`, nothing is deployed, and no real job application is sent.
+
+Status values: `done`, `in progress`, `blocked`, `not started`.
+
+| Phase | Status |
+|---|---|
+| 0 Setup | done |
+| 1 AI router | in progress |
+| 2 ATS engine | in progress |
+| 3 Job sources | in progress |
+| 4 Automatic submit | in progress |
+| 5 Onboarding, keys, dashboard, email | not started |
+| 6 Landing page | in progress |
+| 7 Rust job-fetching service (optional) | not started |
+
+Finished: no.
+
+## Phase 0: setup (done)
+
+Commit `a500ae3`.
+
+Checked:
+- `migrations/001` to `005` applied twice in a row on a throwaway Postgres 16
+  with `ON_ERROR_STOP=1`: no errors either time.
+- By hand on that database: the unique keys reject duplicates
+  (`company_boards`, `auto_applications`), the `status` and `ats` checks reject
+  unknown values, `autopilot_settings` defaults are off / 20 / 80 / 60, and the
+  `ai_usage_daily` upsert adds up.
+- `npx tsc --noEmit`, `npm run build`, `npm test` (5 tests) all pass.
+
+Notes:
+- `npm test` uses a glob (`"tests/**/*.test.ts"`), not the bare `tests/` folder
+  in the brief. Node 22 no longer accepts a folder for `--test`; it fails.
+- Two additions to the brief's table list: `auto_applications` also stores
+  `description` and `location` (so a queued row can be tailored later without
+  fetching the board again), and `user_ai_keys` has `base_url` and `model` for
+  the custom provider slot.
+
+Unverified: the CI workflow change (Node 22 plus a test step) has not run on
+GitHub yet; CI only runs on pull requests and on `main`.
+
+## Work in the tree that is not committed yet
+
+Phases 1, 2, 3, the form-filling half of 4, and 6 are being built at the same
+time on separate files, and will be committed one phase at a time, in order,
+each only after its own checks pass. If a later pass finds these files
+uncommitted, they are unfinished work from this list, not stray files:
+
+- Phase 1: `lib/ai-providers.ts`, `lib/ai-router.ts`, `lib/ai-router-db.ts`,
+  `tests/ai-router.test.ts`, `tests/integration/ai-router-db.itest.ts`.
+- Phase 2: `lib/ats.ts`, `lib/tailor.ts`, `tests/ats.test.ts`,
+  `tests/tailor.test.ts`, `tests/fixtures/ats/`.
+- Phase 3: `lib/job-sources.ts`, `tests/job-sources.test.ts`,
+  `tests/fixtures/feeds/`, `app/api/autopilot/boards/route.ts`,
+  `migrations/006_autopilot_boards_seed.sql`. Built; waiting for review and
+  for Phases 1 and 2 to be committed first.
+- Phase 4 (part): `lib/resume-pdf.ts` and the slimmed
+  `app/api/career-ops/generate-pdf/route.ts` (done, tests pass),
+  `lib/form-fill.ts`, `lib/auto-submit.ts`, `career-ops/auto-submit.cjs`,
+  `tests/form-fill.test.ts`, `tests/auto-submit.test.ts`,
+  `tests/fixtures/forms/`. Still to do: `lib/autopilot.ts`, the run route and
+  the cron line.
+- Phase 6: built in a scratch checkout outside the repo
+  (`components/hero-scene.tsx`, `app/page.tsx`); copied in when it passes.
+- Shared: `tests/helpers/` (lets integration tests load `@/` imports in plain
+  Node) and the `test:integration` script in `package.json`.
+
+## Decisions taken so far (also going into the final report)
+
+- Dry run is the default everywhere. A real submit needs `AUTOPILOT_DRY_RUN=0`
+  and `NODE_ENV=production`. The brief only defaults dry run on in development;
+  this is stricter so a deploy cannot start sending applications by itself.
+- Any CAPTCHA on the form, visible or invisible, makes the job `needs_user`.
+  The script never clicks submit on such a page.
+- Kilo is not a built-in provider: its gateway needs an account key and
+  publishes no free tier (checked against its docs on 2026-12-14). LLM7's
+  keyless endpoint answered a test request the same day.
+- Groq's free tier no longer serves the Llama models the old code defaults to;
+  the router uses `openai/gpt-oss-120b` and `openai/gpt-oss-20b`.
