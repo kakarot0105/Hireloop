@@ -12,6 +12,13 @@ export type { Tier } from './ai-providers'
 const SHARED = '__shared__'
 const DEFAULT_TIMEOUT_MS = 60_000
 const DEFAULT_COOLDOWN_MS = 60_000
+/** Models on the operator's own hardware (OmniRoute, Ollama, LookAtMyQuant) are much slower than cloud APIs. */
+const DEFAULT_LOCAL_TIMEOUT_MS = 300_000
+
+export function localTimeoutMs(env: Record<string, string | undefined>): number {
+  const n = Number(env.AI_LOCAL_TIMEOUT_MS)
+  return Number.isFinite(n) && n >= 10_000 && n <= 1_800_000 ? Math.round(n) : DEFAULT_LOCAL_TIMEOUT_MS
+}
 
 export type Task = 'tailor' | 'rewrite' | 'parse' | 'form_answer'
 
@@ -26,6 +33,8 @@ export interface Source {
   extraBody?: Record<string, string | number | boolean>
   /** True when the base URL was typed by the user (custom slot): checked with checkHost before each call. */
   userSupplied: boolean
+  /** Per-request time limit for this source; defaults to the router's (60 s). Self-hosted models get longer. */
+  timeoutMs?: number
 }
 
 export interface UsageRow {
@@ -240,6 +249,7 @@ export function buildSources(input: {
       dailyRequests: 0,
       dailyTokens: 0,
       userSupplied: false,
+      timeoutMs: localTimeoutMs(env),
     })
   }
 
@@ -275,6 +285,7 @@ export function buildSources(input: {
       dailyRequests: 0,
       dailyTokens: 0,
       userSupplied: false,
+      timeoutMs: localTimeoutMs(env),
     })
   }
   return out
@@ -578,7 +589,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
         headers: headersFor(source.apiKey),
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(source.timeoutMs ?? timeoutMs),
       })
       status = res.status
       resHeaders = res.headers

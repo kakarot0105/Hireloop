@@ -244,6 +244,39 @@ test('buildSources: OmniRoute first and Ollama last when set', () => {
   assert.deepEqual(ids(build([], 2, env)), [`${SHARED_OWNER}:omniroute`, `${SHARED_OWNER}:ollama`])
 })
 
+test('buildSources: self-hosted sources get the longer local time limit, cloud ones the default', () => {
+  const env = { ...GROQ_ENV, OMNIROUTE_URL: 'http://omni.lan:20128', OLLAMA_URL: 'http://127.0.0.1:8080' }
+  const s = build([], 0, env)
+  const by = (p: string) => s.find((x) => x.provider === p)!
+  assert.equal(by('omniroute').timeoutMs, 300_000)
+  assert.equal(by('ollama').timeoutMs, 300_000)
+  assert.equal(by('groq').timeoutMs, undefined)
+  assert.equal(by('llm7').timeoutMs, undefined)
+  assert.equal(build([], 0, { ...env, AI_LOCAL_TIMEOUT_MS: '120000' }).find((x) => x.provider === 'ollama')!.timeoutMs, 120_000)
+  for (const bad of ['abc', '5', '-1', '99999999']) {
+    assert.equal(build([], 0, { ...env, AI_LOCAL_TIMEOUT_MS: bad }).find((x) => x.provider === 'ollama')!.timeoutMs, 300_000, bad)
+  }
+})
+
+test('routeChatWith: a source time limit overrides the router default', async () => {
+  const seen: (AbortSignal | undefined)[] = []
+  const slow: Source = { owner: SHARED_OWNER, provider: 'ollama', baseUrl: 'http://127.0.0.1:8080/v1', apiKey: null, models: { strong: 'm', fast: 'm' }, dailyRequests: 0, dailyTokens: 0, userSupplied: false, timeoutMs: 300_000 }
+  const store: RouterStore = { getUsageToday: async () => [], recordUsage: async () => {}, markExhausted: async () => {} }
+  const fetchImpl = (async (_u: string, init?: RequestInit) => {
+    const signal = init?.signal ?? undefined
+    seen.push(signal)
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, 60)
+      signal?.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason) })
+    })
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }], usage: { total_tokens: 3 } }), { status: 200 })
+  }) as unknown as typeof fetch
+  // Router default 20 ms would abort a 60 ms reply; the source's 300 s limit lets it finish.
+  const r = await routeChatWith({ sources: [slow], store, fetchImpl, timeoutMs: 20 }, { userId: 'u1', task: 'tailor', system: 's', user: 'u', maxTokens: 10 })
+  assert.equal(r.text, 'ok')
+  assert.equal(seen.length, 1)
+})
+
 test('buildSources: AUTOPILOT_SHARED_KEYLESS=0 drops keyless providers from the shared pool', () => {
   assert.deepEqual(ids(build([], 0, { ...GROQ_ENV, AUTOPILOT_SHARED_KEYLESS: '0' })), [`${SHARED_OWNER}:groq`])
   assert.deepEqual(build([], 0, { AUTOPILOT_SHARED_KEYLESS: '0' }), [])
