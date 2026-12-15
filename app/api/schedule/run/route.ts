@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { Resend } from 'resend'
+import { secretMatches } from '@/lib/api-input'
 
 function calcNextRun(frequency: string, hour: number): Date {
   const next = new Date()
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest) {
   if (!expected) {
     return NextResponse.json({ error: 'CRON_SECRET is not set on the server; scheduled searches are disabled.' }, { status: 503 })
   }
-  if (req.headers.get('x-cron-secret') !== expected) {
+  if (!secretMatches(req.headers.get('x-cron-secret'), expected)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 

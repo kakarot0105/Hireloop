@@ -589,6 +589,22 @@ async function main() {
     if (page && screenshotPath && !quick) {
       try {
         fs.mkdirSync(path.dirname(screenshotPath), { recursive: true })
+        // Grow filled answer boxes so the screenshot shows each whole answer.
+        await withTimeout(
+          page
+            .evaluate(() => {
+              for (const el of Array.from(document.querySelectorAll('textarea'))) {
+                if (!el.value) continue
+                el.style.height = 'auto'
+                el.style.height = el.scrollHeight + 4 + 'px'
+                el.style.overflow = 'hidden'
+                el.scrollTop = 0
+              }
+            })
+            .catch(() => null),
+          2000,
+          null,
+        )
         await withTimeout(page.screenshot({ path: screenshotPath, fullPage: true, timeout: 8000 }), 9000, null)
         if (fs.existsSync(screenshotPath)) shot = screenshotPath
       } catch (e) {

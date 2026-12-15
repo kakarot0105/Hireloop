@@ -177,6 +177,8 @@ export interface RunSummary {
   reason: SkipReason | null
   discovered: number
   boardErrors: number
+  /** What discovery looked at and why listings were left out. */
+  checked?: DiscoveryStats
   processed: number
   tailored: number
   applied: number
@@ -312,6 +314,27 @@ export function checkApplyUrl(url: string, opts: { production: boolean; extraHos
   return { ok: true, url: u, host, loopback: false }
 }
 
+/** Why listings found on the boards were not queued. */
+export interface DiscoveryStats {
+  boards: number
+  listings: number
+  /** Title, location or seniority did not fit (match score below the minimum). */
+  notMatching: number
+  /** Already in the list from an earlier run. */
+  alreadySeen: number
+  blocked: number
+  /** Applied to that company in the last 30 days. */
+  cooling: number
+  /** Another job at the same company was queued instead. */
+  sameCompany: number
+  /** The queue was full. */
+  noRoom: number
+}
+
+export function emptyDiscoveryStats(boards = 0, listings = 0): DiscoveryStats {
+  return { boards, listings, notMatching: 0, alreadySeen: 0, blocked: 0, cooling: 0, sameCompany: 0, noRoom: 0 }
+}
+
 export interface SelectInput {
   jobs: NormalizedJob[]
   prefs: MatchPrefs
@@ -325,6 +348,8 @@ export interface SelectInput {
   knownUrls: string[]
   /** How many rows may still be queued. */
   slots: number
+  /** Filled in with why listings were left out, when given. */
+  stats?: DiscoveryStats
 }
 
 function postedMs(job: NormalizedJob): number {
@@ -338,18 +363,41 @@ export function selectNewJobs(input: SelectInput): { job: NormalizedJob; score: 
   const cooling = new Set((input.cooldownCompanies || []).map(normalizeCompany))
   const active = new Set((input.activeCompanies || []).map(normalizeCompany))
   const known = new Set(input.knownUrls || [])
+  const stats = input.stats
   const best = new Map<string, { job: NormalizedJob; score: number }>()
   for (const job of input.jobs || []) {
     if (!job || !job.url) continue
     const key = normalizeCompany(job.company)
-    if (!key || blocked.has(key) || cooling.has(key) || active.has(key) || known.has(job.url)) continue
+    if (!key) continue
+    if (known.has(job.url)) {
+      if (stats) stats.alreadySeen++
+      continue
+    }
+    if (blocked.has(key)) {
+      if (stats) stats.blocked++
+      continue
+    }
+    if (cooling.has(key)) {
+      if (stats) stats.cooling++
+      continue
+    }
+    if (active.has(key)) {
+      if (stats) stats.sameCompany++
+      continue
+    }
     const score = input.matchScore(job, input.prefs)
-    if (!(score >= input.minMatch)) continue
+    if (!(score >= input.minMatch)) {
+      if (stats) stats.notMatching++
+      continue
+    }
     const cur = best.get(key)
     if (!cur || better({ job, score }, cur)) best.set(key, { job, score })
+    if (cur && stats) stats.sameCompany++
   }
   const slots = Math.max(0, Math.floor(input.slots))
-  return Array.from(best.values()).sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0)).slice(0, slots)
+  const ranked = Array.from(best.values()).sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0))
+  if (stats) stats.noRoom += Math.max(0, ranked.length - slots)
+  return ranked.slice(0, slots)
 }
 
 function better(a: { job: NormalizedJob; score: number }, b: { job: NormalizedJob; score: number }): boolean {
@@ -519,6 +567,8 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
           summary.boardErrors = errors.length
           for (const e of errors) log(`autopilot: board ${e.board.ats}:${e.board.token} failed: ${e.error}`)
           const known = await store.knownUrls(userId, jobs.map((j) => j.url).filter(Boolean))
+          const stats = emptyDiscoveryStats(boards.length, jobs.length)
+          summary.checked = stats
           const picked = selectNewJobs({
             jobs,
             prefs: {
@@ -534,6 +584,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
             activeCompanies: await store.activeCompanies(userId),
             knownUrls: known,
             slots: queueMax - activeCount,
+            stats,
           })
           if (picked.length) {
             summary.discovered = await store.insertQueued(

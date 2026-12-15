@@ -126,7 +126,7 @@ export const pgStore: Store = {
       enabled: r.enabled === true,
       consent_at: r.consent_at ? new Date(r.consent_at) : null,
       daily_cap: num(r.daily_cap, 20),
-      min_ats: num(r.min_ats, 80),
+      min_ats: num(r.min_ats, 60),
       min_match: num(r.min_match, 60),
       blocklist: stringList(r.blocklist),
       answers: answersOf(r.answers),
@@ -439,4 +439,21 @@ export function runForUser(userId: string): Promise<RunSummary> {
 
 export function runTick(): Promise<TickSummary> {
   return runTickWith(buildDeps())
+}
+
+/** True while a run holds this user's lock (Run now or the 15-minute job). */
+export async function isRunInProgress(userId: string): Promise<boolean> {
+  // A two-int advisory lock shows in pg_locks as classid = key1, objid = key2
+  // (as unsigned 32-bit), objsubid = 2.
+  const { rows } = await getPool().query(
+    `SELECT EXISTS (
+       SELECT 1 FROM pg_locks
+        WHERE locktype = 'advisory' AND granted AND objsubid = 2
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND classid::bigint = $1::bigint
+          AND objid::bigint = (hashtext($2)::bigint + 4294967296) % 4294967296
+     ) AS running`,
+    [LOCK_NAMESPACE, userId],
+  )
+  return rows[0]?.running === true
 }

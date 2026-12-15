@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { loadSettings, serverDryRun, sessionUser } from '@/lib/autopilot-api'
 import { parseSettingsInput, planConsent } from '@/lib/autopilot-validate'
+import { QUEUE_STALE_DAYS } from '@/lib/autopilot'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,7 +48,10 @@ export async function PUT(req: NextRequest) {
   const input = parsed.value
 
   const pool = getPool()
-  const { rows } = await pool.query('SELECT consent_at FROM autopilot_settings WHERE user_id = $1', [user.id])
+  const { rows } = await pool.query(
+    'SELECT consent_at, min_ats, answers = $2::jsonb AS same_answers FROM autopilot_settings WHERE user_id = $1',
+    [user.id, JSON.stringify(input.answers ?? {})],
+  )
   const plan = planConsent(input, !!rows[0]?.consent_at)
   if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 400 })
 
@@ -93,6 +97,29 @@ export async function PUT(req: NextRequest) {
      ON CONFLICT (user_id) DO UPDATE SET ${sets.join(', ')}`,
     params,
   )
+
+  // Bring back jobs that stopped only because of these settings. None was submitted.
+  const old = rows[0]
+  if (old && input.minAts !== undefined && input.minAts < Number(old.min_ats)) {
+    await pool.query(
+      `UPDATE auto_applications SET status = 'queued', reason = NULL, updated_at = now()
+        WHERE user_id = $1 AND status = 'skipped' AND reason LIKE 'Best possible ATS score %'
+          AND created_at > now() - make_interval(days => $3::int)
+          AND substring(reason from 'Best possible ATS score ([0-9]+)')::int >= $2`,
+      [user.id, input.minAts, QUEUE_STALE_DAYS],
+    )
+  }
+  if (old && input.answers !== undefined && !old.same_answers) {
+    await pool.query(
+      `UPDATE auto_applications
+          SET status = CASE WHEN resume_md IS NOT NULL AND pdf_path IS NOT NULL THEN 'tailored' ELSE 'queued' END,
+              reason = NULL, updated_at = now()
+        WHERE user_id = $1 AND status = 'needs_user' AND reason LIKE 'Needs your answer:%'
+          AND NOT dry_run AND applied_at IS NULL
+          AND created_at > now() - make_interval(days => $2::int)`,
+      [user.id, QUEUE_STALE_DAYS],
+    )
+  }
 
   if (input.targetRole !== undefined || input.locations !== undefined) {
     await pool.query(

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { getRouterState } from '@/lib/ai-router-db'
-import { pgStore } from '@/lib/autopilot-server'
+import { isRunInProgress, pgStore } from '@/lib/autopilot-server'
 import { remainingCap, utcDay } from '@/lib/autopilot'
 import { loadSettings, serverDryRun, sessionUser } from '@/lib/autopilot-api'
 import { UUID_RE, dayRange, isValidDay } from '@/lib/autopilot-validate'
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
   const { start, end } = dayRange(day)
   const isToday = day === today
 
-  const [rowsRes, settings, router] = await Promise.all([
+  const [rowsRes, settings, router, running] = await Promise.all([
     // Same window as the run loop's listDay: rows touched or applied that day.
     pool.query(
       `SELECT ${LIST_COLUMNS} FROM auto_applications
@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
     ),
     loadSettings(user.id),
     getRouterState(user.id),
+    isRunInProgress(user.id).catch(() => false),
   ])
   const rows = rowsRes.rows
 
@@ -78,5 +79,6 @@ export async function GET(req: NextRequest) {
     hasConsent: !!settings.consentAt,
     onboarded: !!settings.onboardedAt,
     dryRun: serverDryRun(),
+    running,
   })
 }

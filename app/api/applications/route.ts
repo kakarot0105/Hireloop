@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPool } from "@/lib/db";
+import { readJsonObject } from "@/lib/api-input";
 
 export async function GET() {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -41,7 +42,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await request.json();
+  const body = await readJsonObject(request);
+  if (!body) {
+    return NextResponse.json({ error: "Send a JSON object" }, { status: 400 });
+  }
   const pool = getPool();
 
   const { rows } = await pool.query(

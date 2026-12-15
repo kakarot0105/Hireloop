@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, Card, Label } from "@/components/ui";
+import { GROQ_MODEL_CHOICES } from "@/lib/groq-model";
 
 const AI_PROVIDERS = [
   { value: "groq", label: "Groq (Free tier available)" },
@@ -12,7 +13,7 @@ const AI_PROVIDERS = [
 ];
 
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
-  groq: ["llama-3.3-70b-versatile", "mixtral-8x7b-32768", "gemma2-9b-it"],
+  groq: GROQ_MODEL_CHOICES,
   openai: ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo"],
   anthropic: ["claude-3-5-sonnet-20241022", "claude-3-opus-20240229", "claude-3-haiku-20240307"],
   kimi: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],

@@ -40,6 +40,18 @@ interface Activity {
   hasConsent: boolean;
   onboarded: boolean;
   dryRun: boolean;
+  running?: boolean;
+}
+
+interface Checked {
+  boards: number;
+  listings: number;
+  notMatching: number;
+  alreadySeen: number;
+  blocked: number;
+  cooling: number;
+  sameCompany: number;
+  noRoom: number;
 }
 
 interface RunSummary {
@@ -55,6 +67,7 @@ interface RunSummary {
   failed: number;
   stopped: string | null;
   remaining: number;
+  checked?: Checked;
   error?: string;
 }
 
@@ -67,10 +80,48 @@ const SKIP_REASONS: Record<string, string> = {
 };
 
 const STOPPED: Record<string, string> = {
-  quota: "The free AI limits for today are used up; the rest stays queued.",
-  needs_keys: "Your free applications are used. Add a key to keep going.",
-  unavailable: "The AI services did not answer; the rest stays queued.",
+  quota: "Your AI services' limits for today are used up. The rest stays queued until tomorrow, or add another free key.",
+  needs_keys: "Your free applications are used. Add a free AI key to keep going.",
+  key_rejected: "Your AI key was rejected. Check it on the AI keys page.",
+  busy: "The AI services are busy right now. The rest stays queued and Hireloop tries again on its next run.",
+  unavailable: "The AI services did not answer. The rest stays queued.",
 };
+
+/** Stops the user can fix on the AI keys page. */
+const KEY_STOPS = new Set(["quota", "needs_keys", "key_rejected"]);
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** Why a run found nothing new: what it checked and what it left out. */
+function discoveryNote(c: Checked): string {
+  const parts: string[] = [];
+  if (c.notMatching) parts.push(`${c.notMatching} did not match your role, location or seniority filter`);
+  if (c.alreadySeen) parts.push(`${c.alreadySeen} ${c.alreadySeen === 1 ? "was" : "were"} already in your list`);
+  if (c.sameCompany) parts.push(`${plural(c.sameCompany, "was another job", "were other jobs")} at a company already in your queue`);
+  if (c.cooling) parts.push(`${c.cooling} at companies you applied to in the last 30 days`);
+  if (c.blocked) parts.push(`${c.blocked} at companies on your blocklist`);
+  if (c.noRoom) parts.push(`${c.noRoom} waiting for room in the queue`);
+  const head = `Checked ${plural(c.listings, "listing")} on ${plural(c.boards, "company board")}`;
+  return parts.length ? `${head}: ${parts.join(", ")}.` : `${head}.`;
+}
+
+function runMessage(run: RunSummary): string {
+  const bits = [`${plural(run.discovered, "new job")} found`];
+  if (run.tailored) bits.push(`${plural(run.tailored, "resume")} tailored`);
+  if (run.applied) bits.push(`${plural(run.applied, "application")} sent`);
+  if (run.dryRuns) bits.push(`${plural(run.dryRuns, "form")} filled in test mode`);
+  if (run.needsUser) bits.push(`${run.needsUser} ${run.needsUser === 1 ? "needs" : "need"} you`);
+  if (run.skipped) bits.push(`${run.skipped} skipped`);
+  if (run.failed) bits.push(`${run.failed} failed`);
+  let msg = `Run finished: ${bits.join(", ")}. ${plural(run.remaining, "application")} left in today's limit.`;
+  if (run.checked && run.discovered === 0) msg += ` ${discoveryNote(run.checked)}`;
+  if (run.boardErrors) msg += ` ${plural(run.boardErrors, "job board")} could not be read.`;
+  return msg;
+}
+
+const LOW_ATS = /^Best possible ATS score \d+ is below your minimum/;
 
 function statusBadge(r: Row) {
   if (r.status === "needs_user" && r.dry_run) return <Badge color="mauve">Dry run</Badge>;
@@ -206,7 +257,7 @@ function ResumeModal({ id, onClose }: { id: string; onClose: () => void }) {
 function RowItem({ r, onResume }: { r: Row; onResume: (id: string) => void }) {
   const job = safeUrl(r.url);
   const apply = safeUrl(r.apply_url) || job;
-  const needsYou = r.status === "needs_user" || r.status === "failed";
+  const needsYou = (r.status === "needs_user" || r.status === "failed") && !r.dry_run;
   const link = "text-ctp-mauve hover:underline";
   return (
     <li className="px-4 py-4 sm:px-5">
@@ -227,6 +278,14 @@ function RowItem({ r, onResume }: { r: Row; onResume: (id: string) => void }) {
             {r.location ? `, ${r.location}` : ""}
           </p>
           {r.reason && <p className="text-sm text-ctp-subtext0 mt-1">{r.reason}</p>}
+          {r.status === "skipped" && r.reason && LOW_ATS.test(r.reason) && (
+            <p className="text-sm mt-1">
+              <Link href="/onboarding?step=4" className="text-ctp-mauve hover:underline">
+                Lower your minimum ATS score
+              </Link>{" "}
+              <span className="text-ctp-subtext0">to bring it back on the next run.</span>
+            </p>
+          )}
         </div>
         <div className="flex sm:flex-col gap-3 sm:gap-0.5 sm:text-right text-xs text-ctp-subtext0 shrink-0">
           <span>Match {r.match_score ?? "-"}</span>
@@ -246,7 +305,7 @@ function RowItem({ r, onResume }: { r: Row; onResume: (id: string) => void }) {
         )}
         {r.has_resume && (
           <button type="button" onClick={() => onResume(r.id)} className={link}>
-            {r.status === "applied" || r.dry_run ? "Resume sent" : "Tailored resume"}
+            {r.status === "applied" ? "Resume sent" : "Tailored resume"}
           </button>
         )}
         {r.has_pdf && (
@@ -256,7 +315,7 @@ function RowItem({ r, onResume }: { r: Row; onResume: (id: string) => void }) {
         )}
         {r.has_screenshot && (
           <a href={`/api/autopilot/file?id=${r.id}&kind=screenshot`} target="_blank" rel="noopener" className={link}>
-            Screenshot
+            {r.dry_run ? "Filled form (screenshot)" : "Screenshot"}
           </a>
         )}
       </div>
@@ -295,6 +354,14 @@ export default function AutopilotPage() {
   useEffect(() => {
     load("");
   }, [load]);
+
+  // A run started elsewhere (another tab or the 15-minute job): refresh until it ends.
+  const otherRun = !!data?.running && !running;
+  useEffect(() => {
+    if (!otherRun) return;
+    const t = setInterval(() => load(day), 5000);
+    return () => clearInterval(t);
+  }, [otherRun, day, load]);
 
   async function toggle(next: boolean) {
     if (!data) return;
@@ -357,8 +424,8 @@ export default function AutopilotPage() {
               <span className="text-sm">{data.enabled ? "On" : "Off"}</span>
               <Switch checked={data.enabled} onChange={toggle} disabled={toggling} label="Run Hireloop on or off" />
             </div>
-            <Button onClick={runNow} disabled={running || !data.enabled}>
-              {running ? "Running..." : "Run now"}
+            <Button onClick={runNow} disabled={running || otherRun || !data.enabled}>
+              {running || otherRun ? "Running..." : "Run now"}
             </Button>
             <Link href="/autopilot/keys">
               <Button variant="secondary">AI keys</Button>
@@ -372,6 +439,13 @@ export default function AutopilotPage() {
 
       <div className="mt-6 space-y-3">
         {error && <Notice tone="error">{error}</Notice>}
+        {running && (
+          <Notice>Hireloop is checking job boards, tailoring resumes and filling forms. This can take a few minutes.</Notice>
+        )}
+        {otherRun && <Notice>A run is going. This page updates when it finishes.</Notice>}
+        {data && data.onboarded && !data.enabled && (
+          <Notice>Run Hireloop is off. Turn the switch on to let it run every 15 minutes, or to use Run now.</Notice>
+        )}
         {data && !data.onboarded && (
           <Notice tone="warn">
             Run Hireloop is not set up yet.{" "}
@@ -402,14 +476,19 @@ export default function AutopilotPage() {
         )}
         {runError && <Notice tone="error">{runError}</Notice>}
         {run && (
-          <Notice tone={run.ran ? "ok" : "warn"}>
+          <Notice tone={run.ran && !run.stopped ? "ok" : "warn"}>
             {run.ran ? (
               <>
-                Run finished: {run.discovered} new jobs found, {run.tailored} resumes tailored, {run.applied} sent
-                {run.dryRuns ? `, ${run.dryRuns} dry runs` : ""}, {run.needsUser} need you, {run.skipped} skipped
-                {run.failed ? `, ${run.failed} failed` : ""}. {run.remaining} left today.
-                {run.boardErrors ? ` ${run.boardErrors} job boards could not be read.` : ""}
-                {run.stopped ? ` ${STOPPED[run.stopped] || ""}` : ""}
+                {runMessage(run)}
+                {run.stopped && ` ${STOPPED[run.stopped] || ""}`}
+                {run.stopped && KEY_STOPS.has(run.stopped) && (
+                  <>
+                    {" "}
+                    <Link href="/autopilot/keys" className="underline font-medium">
+                      Open AI keys
+                    </Link>
+                  </>
+                )}
               </>
             ) : (
               SKIP_REASONS[run.reason || ""] || "Nothing to do right now."

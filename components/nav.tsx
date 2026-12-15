@@ -67,6 +67,25 @@ function MenuIcon({ open }: { open: boolean }) {
   );
 }
 
+const PRIMARY = [
+  { href: "/dashboard", label: "Dashboard" },
+  { href: "/autopilot", label: "Run Hireloop" },
+  { href: "/applications", label: "Applications" },
+  { href: "/search", label: "Search" },
+  { href: "/profile", label: "Profile" },
+];
+
+const MORE = [
+  { href: "/interview-prep", label: "Interview Prep" },
+  { href: "/evaluate", label: "Evaluate" },
+  { href: "/cv-generator", label: "CV Generator" },
+  { href: "/settings", label: "Settings" },
+];
+
+function isActive(pathname: string | null, href: string): boolean {
+  return pathname === href || (!!pathname && pathname.startsWith(`${href}/`));
+}
+
 export function Nav() {
   const pathname = usePathname();
   const { data: session, isPending } = useSession();
@@ -74,19 +93,11 @@ export function Nav() {
   const [unread, setUnread] = useState(0);
   const [bellOpen, setBellOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const bellRef = useRef<HTMLDivElement>(null);
-
-  const links = [
-    { href: "/dashboard", label: "Dashboard" },
-    { href: "/autopilot", label: "Run Hireloop" },
-    { href: "/profile", label: "Profile" },
-    { href: "/search", label: "Search" },
-    { href: "/applications", label: "Applications" },
-    { href: "/interview-prep", label: "Interview Prep" },
-    { href: "/evaluate", label: "Evaluate" },
-    { href: "/cv-generator", label: "CV Generator" },
-    { href: "/settings", label: "Settings" },
-  ];
+  const moreRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const moreActive = MORE.some((l) => isActive(pathname, l.href));
 
   // Fetch notifications when session is available
   useEffect(() => {
@@ -95,6 +106,12 @@ export function Nav() {
     const interval = setInterval(fetchNotifications, 60_000);
     return () => clearInterval(interval);
   }, [session]);
+
+  // A new page closes any open menu.
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setMoreOpen(false);
+  }, [pathname]);
 
   async function fetchNotifications() {
     try {
@@ -117,60 +134,95 @@ export function Nav() {
     }
   }
 
-  // Close bell dropdown on outside click
+  // Close dropdowns on an outside click; Escape closes any open menu.
   useEffect(() => {
     function handleClick(e: MouseEvent) {
-      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
-        setBellOpen(false);
-      }
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) setBellOpen(false);
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      setBellOpen(false);
+      setMoreOpen(false);
+      setMobileMenuOpen((open) => {
+        if (open) menuButtonRef.current?.focus();
+        return false;
+      });
     }
     document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, []);
 
+  const linkClass = (active: boolean) =>
+    `whitespace-nowrap px-3 py-2 rounded-lg text-sm transition-colors ${
+      active ? "bg-ctp-surface0 text-ctp-text" : "text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0/50"
+    }`;
+
   return (
-    <nav className="border-b border-ctp-surface1 bg-ctp-base/80 backdrop-blur-sm sticky top-0 z-50">
+    <nav aria-label="Main" className="border-b border-ctp-surface1 bg-ctp-base/80 backdrop-blur-sm sticky top-0 z-50">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <div className="flex items-center gap-4">
-            <Link
-              href="/"
-              className="text-ctp-mauve font-bold text-lg tracking-tight"
-            >
+        <div className="flex items-center justify-between gap-3 h-16">
+          <div className="flex items-center gap-4 min-w-0">
+            <Link href="/" className="shrink-0 py-2 text-ctp-mauve font-bold text-lg tracking-tight">
               Hireloop
             </Link>
             {session && (
-              <div className="hidden sm:flex items-center gap-1">
-                {links.map((link) => (
+              <div className="hidden lg:flex items-center gap-0.5">
+                {PRIMARY.map((link) => (
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={`px-3 py-2 rounded-lg text-sm transition-colors ${
-                      pathname === link.href
-                        ? "bg-ctp-surface0 text-ctp-text"
-                        : "text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0/50"
-                    }`}
+                    aria-current={isActive(pathname, link.href) ? "page" : undefined}
+                    className={linkClass(isActive(pathname, link.href))}
                   >
                     {link.label}
                   </Link>
                 ))}
+                <div ref={moreRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setMoreOpen((v) => !v)}
+                    aria-expanded={moreOpen}
+                    aria-controls="nav-more"
+                    className={`${linkClass(moreActive)} inline-flex items-center gap-1`}
+                  >
+                    More
+                    <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                      <path d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z" />
+                    </svg>
+                  </button>
+                  {moreOpen && (
+                    <div
+                      id="nav-more"
+                      className="absolute left-0 top-full mt-2 w-48 rounded-xl border border-ctp-surface1 bg-ctp-surface0 py-1 shadow-xl"
+                    >
+                      {MORE.map((link) => (
+                        <Link
+                          key={link.href}
+                          href={link.href}
+                          aria-current={isActive(pathname, link.href) ? "page" : undefined}
+                          onClick={() => setMoreOpen(false)}
+                          className={`block px-4 py-2.5 text-sm transition-colors ${
+                            isActive(pathname, link.href)
+                              ? "text-ctp-text bg-ctp-surface1/60"
+                              : "text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface1/50"
+                          }`}
+                        >
+                          {link.label}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Mobile menu button */}
-            {session && (
-              <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="sm:hidden p-2 rounded-lg text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0 transition-colors"
-                aria-label="Toggle menu"
-              >
-                <MenuIcon open={mobileMenuOpen} />
-              </button>
-            )}
-
-            <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {isPending ? (
               <div className="w-20 h-9 bg-ctp-surface0 rounded-lg animate-pulse" />
             ) : session ? (
@@ -179,8 +231,9 @@ export function Nav() {
                 <div ref={bellRef} className="relative">
                   <button
                     onClick={handleBellClick}
-                    className="p-2 rounded-lg hover:bg-ctp-surface0 transition-colors"
-                    aria-label="Notifications"
+                    className="p-2.5 rounded-lg hover:bg-ctp-surface0 transition-colors"
+                    aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+                    aria-expanded={bellOpen}
                   >
                     <BellIcon unread={unread} />
                   </button>
@@ -227,18 +280,20 @@ export function Nav() {
 
                 <Link
                   href="/profile"
-                  className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-ctp-surface0 transition-colors"
+                  aria-label="Your profile"
+                  className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-ctp-surface0 transition-colors"
                 >
-                  <span className="w-7 h-7 rounded-full bg-ctp-mauve text-ctp-base flex items-center justify-center text-xs font-bold">
+                  <span className="w-8 h-8 rounded-full bg-ctp-mauve text-ctp-base flex items-center justify-center text-xs font-bold">
                     {(session.user?.name || session.user?.email || "U").charAt(0).toUpperCase()}
                   </span>
-                  <span className="text-sm text-ctp-text hidden sm:inline max-w-[120px] truncate">
+                  <span className="text-sm text-ctp-text hidden xl:inline max-w-[120px] truncate">
                     {session.user?.name || session.user?.email?.split("@")[0] || "User"}
                   </span>
                 </Link>
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="hidden lg:inline-flex whitespace-nowrap py-2"
                   onClick={() =>
                     signOut({
                       fetchOptions: {
@@ -251,28 +306,41 @@ export function Nav() {
                 >
                   Sign out
                 </Button>
+                {/* Menu button below the desktop width */}
+                <button
+                  ref={menuButtonRef}
+                  onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                  className="lg:hidden p-2.5 rounded-lg text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0 transition-colors"
+                  aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+                  aria-expanded={mobileMenuOpen}
+                  aria-controls="nav-mobile"
+                >
+                  <MenuIcon open={mobileMenuOpen} />
+                </button>
               </>
             ) : (
-              <Link href="/login">
-                <Button size="sm">Sign in</Button>
+              <Link
+                href="/login"
+                className="inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-ctp-mauve px-4 py-2 text-sm font-medium text-ctp-base transition-colors hover:bg-ctp-mauve/80 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50"
+              >
+                Sign in
               </Link>
             )}
           </div>
         </div>
 
-        </div>
-
-        {/* Mobile menu */}
+        {/* Menu below the desktop width */}
         {mobileMenuOpen && session && (
-          <div className="sm:hidden border-t border-ctp-surface1 py-2">
-            <div className="flex flex-col gap-1">
-              {links.map((link) => (
+          <div id="nav-mobile" className="lg:hidden border-t border-ctp-surface1 py-2">
+            <div className="grid gap-1 sm:grid-cols-2">
+              {[...PRIMARY, ...MORE].map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
+                  aria-current={isActive(pathname, link.href) ? "page" : undefined}
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`px-4 py-3 text-sm transition-colors ${
-                    pathname === link.href
+                  className={`rounded-lg px-4 py-3 text-sm transition-colors ${
+                    isActive(pathname, link.href)
                       ? "bg-ctp-surface0 text-ctp-text font-medium"
                       : "text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0/50"
                   }`}
@@ -280,6 +348,21 @@ export function Nav() {
                   {link.label}
                 </Link>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  signOut({
+                    fetchOptions: {
+                      onSuccess: () => {
+                        window.location.href = "/";
+                      },
+                    },
+                  })
+                }
+                className="rounded-lg px-4 py-3 text-left text-sm text-ctp-subtext0 hover:text-ctp-text hover:bg-ctp-surface0/50 transition-colors"
+              >
+                Sign out
+              </button>
             </div>
           </div>
         )}

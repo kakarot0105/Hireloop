@@ -27,6 +27,7 @@ import {
   runForUserWith,
   runTickWith,
   selectNewJobs,
+  emptyDiscoveryStats,
   utcDay,
   type AppRow,
   type AutopilotChatRequest,
@@ -188,6 +189,35 @@ test('selectNewJobs drops known urls, low matches, blocklisted, cooling and acti
   assert.equal(select(jobs, { slots: 1 }).length, 1)
   assert.equal(select(jobs, { slots: 0 }).length, 0)
   assert.equal(select(jobs, { slots: -3 }).length, 0)
+})
+
+test('selectNewJobs reports why listings were left out', () => {
+  const stats = emptyDiscoveryStats(3, 9)
+  const r = select(
+    [
+      job({ company: 'Known', url: 'u-known' }),
+      job({ company: 'Low', url: 'u-low', title: 'Sales Manager', location: 'Paris' }),
+      job({ company: 'Blocked LLC', url: 'u-blocked' }),
+      job({ company: 'Cooling', url: 'u-cool' }),
+      job({ company: 'Active', url: 'u-active' }),
+      job({ company: 'Good1', url: 'u-good1' }),
+      job({ company: 'Good1', url: 'u-good1b', postedAt: '2026-11-01T00:00:00.000Z' }),
+      job({ company: 'Good2', url: 'u-good2' }),
+      job({ company: 'Good3', url: 'u-good3' }),
+    ],
+    {
+      knownUrls: ['u-known'],
+      blocklist: ['blocked'],
+      cooldownCompanies: ['Cooling Inc'],
+      activeCompanies: ['active'],
+      slots: 2,
+      stats,
+    },
+  )
+  assert.equal(r.length, 2)
+  assert.deepEqual(stats, {
+    boards: 3, listings: 9, notMatching: 1, alreadySeen: 1, blocked: 1, cooling: 1, sameCompany: 2, noRoom: 1,
+  })
 })
 
 test('parseFormAnswers tolerates fences and chatter', () => {

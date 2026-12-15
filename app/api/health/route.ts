@@ -21,7 +21,6 @@ export async function GET() {
     ),
     groqConfigured: Boolean(process.env.GROQ_API_KEY),
     careerOps: {
-      path: careerOpsPath,
       exists: fs.existsSync(careerOpsPath),
       template: fs.existsSync(templatePath),
       generatePdf: fs.existsSync(generateScript),
