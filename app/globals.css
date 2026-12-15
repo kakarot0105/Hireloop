@@ -7,16 +7,101 @@
 }
 
 body {
-  background-color: #1e1e2e;
+  background-color: #11111b;
   color: #cdd6f4;
+}
+
+/* Subtle film grain atmosphere over the instrument deck */
+.flight-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+/* Soft radial glow behind page headers (never behind body text) */
+.flight-header-glow {
+  background:
+    radial-gradient(52% 85% at 14% 0%, rgba(203, 166, 247, 0.10), transparent 72%),
+    radial-gradient(40% 70% at 86% 10%, rgba(137, 180, 250, 0.07), transparent 70%);
+}
+
+/* One-shot orchestrated page entrance */
+@keyframes flight-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: flight-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.enter-delay-1 {
+  animation-delay: 45ms;
+}
+
+.enter-delay-2 {
+  animation-delay: 95ms;
+}
+
+.enter-delay-3 {
+  animation-delay: 145ms;
+}
+
+.enter-delay-4 {
+  animation-delay: 195ms;
+}
+
+.enter-delay-5 {
+  animation-delay: 245ms;
+}
+
+/* Breathing status light for an active run */
+@keyframes status-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(1.25);
+  }
+}
+
+.animate-status-breathe {
+  animation: status-breathe 2.2s ease-in-out infinite;
+}
+
+/* Respect reduced motion across all CSS keyframes and transitions */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 ::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #1e1e2e;
+  background: #11111b;
 }
 
 ::-webkit-scrollbar-thumb {

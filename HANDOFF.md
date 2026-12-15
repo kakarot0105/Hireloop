@@ -43,21 +43,56 @@ FINISH:
 3. Then set STATUS: DONE in HANDOFF.md.
 
 ## Done
-(nothing yet)
+- **Step 1 — Design foundation (tokens, fonts, atmosphere, shared UI primitives):**
+  - `tailwind.config.ts`: Added missing Catppuccin Mocha colors (`crust`, `mantle`, `surface2`, `overlay1`, `overlay2`, `subtext1`, `teal`, `sky`, `sapphire`, `maroon`, `pink`, `flamingo`, `rosewater`) and `fontFamily` tokens (`display`, `sans`, `mono`).
+  - `app/layout.tsx`: Loaded `Bricolage_Grotesque` (`--font-display`), `Hanken_Grotesk` (`--font-sans`), and `JetBrains_Mono` (`--font-mono`) via `next/font/google`; set `bg-ctp-crust font-sans` on `<body>` and added the `.flight-grain` overlay.
+  - `app/globals.css`: Added subtle inline-SVG grain overlay (`.flight-grain`), radial header glow (`.flight-header-glow`), one-shot entrance keyframes (`flight-enter`, `.animate-enter`, `.enter-delay-1`..`5`), breathing status-light animation (`.animate-status-breathe`), and `@media (prefers-reduced-motion: reduce)` reset stopping all animations and transitions.
+  - `components/ui.tsx`: Refined `Button`, `Card`, `Badge`, `Textarea`, `Input`, `Label`, `Table*` to match the Flight Deck palette, hairline borders, inner top highlights, and AA contrast; added shared primitives `PageHeader`, `Panel`, `StatTile`, `StatusLight`, `StatusChip`, `ScoreRing`, `Monogram`, `EmptyState`, `Skeleton`, `Notice`, and `Stepper` (inline SVG icons only).
+  - `components/autopilot-ui.tsx`: Re-exported `Notice` from `@/components/ui` and updated `Select`, `Switch`, `Checkbox`, `Spinner` to match Flight Deck tokens and focus rings.
+  - Verified with `node_modules/.bin/tsc --noEmit` (pass) and `npm test` (282/282 pass).
 
 ## Next steps
-(first agent: break the goal into small steps and list them here)
+1. **Top menu (`components/nav.tsx`):** Restyle as a slim translucent `mantle` bar with backdrop blur and hairline bottom border; display-font wordmark; animated accent underline on active links; restyled "More" dropdown, notification popover, and mobile menu. Verify with `start-e2e.sh` + Playwright screenshots at 375, 768, 1024, 1280 px (no wrapping, no sideways scroll, aria attributes, Escape to close, >= 44px mobile tap targets).
+2. **Run Hireloop dashboard (`app/autopilot/page.tsx`, `components/autopilot-ui.tsx`):** Redesign with `PageHeader`, flight-deck header strip (big switch, `StatusLight`, state sentence, Run now), `StatTile` row (`tabular-nums`), slim daily allowance meter, "Needs you" priority list (peach accent, action up front), recent application rows with `Monogram`, `ScoreRing`, `StatusChip`, and clean reading layout inside `ResumeModal`, plus `EmptyState` and `Skeleton` loading state. Screenshot & verify at 375, 768, 1280 px (sign up `@example.test`, finish onboarding with `tests/fixtures/resume/sample.pdf`, press Run now once).
+3. **Onboarding (`app/onboarding/page.tsx`):** Vertical `Stepper` rail on desktop / horizontal bar on mobile; one focused `Panel` per step; large drop zone with file-type/size hints and parsed-text preview; calm readable consent step with privacy link; concise finish confirmation screen leading to `/autopilot`. Screenshot & verify at 375, 768, 1280 px.
+4. **AI keys page (`app/autopilot/keys/page.tsx`):** Capacity summary `Panel` at the top (daily apps across saved keys + free daily allowance meter) and provider cards in a grid using `StatusLight` (`ok`, `idle`, `error`, `needs_you` for opt-in), `StatusChip`, numbered setup steps, mono key input, inline test/save status. Screenshot & verify at 375, 768, 1280 px.
+5. **Auth pages (`app/login/page.tsx`, `app/register/page.tsx`, `app/forgot-password/page.tsx`, `app/reset-password/page.tsx`):** Desktop split layout with Flight Deck brand panel (wordmark, one-line promise, animated CSS/SVG "resume moving through Tailor, Check, Apply" motif, grain & glow) + form panel; single column on mobile; labels above inputs, visible focus rings, inline field errors. Screenshot & verify at 375, 768, 1280 px.
+6. **Settings, privacy, and older pages (`app/settings/settings-page-client.tsx`, `app/settings/delete-account-section.tsx`, `app/privacy/page.tsx`, `app/dashboard/page.tsx`, `app/applications/page.tsx`, `app/search/page.tsx`, `app/profile/page.tsx`, `app/interview-prep/page.tsx`, `app/evaluate/page.tsx`, `app/cv-generator/page.tsx`):** Light-touch pass applying `PageHeader`, `Panel`, typography (`font-display`, `font-mono tabular-nums`), and spacing without rewriting tool layouts or changing behaviour. Screenshot & verify key pages.
+7. **Landing page (`app/page.tsx`, `components/hero-scene.tsx`):** Keep structure and 3D hero canvas; update canvas font strings in `components/hero-scene.tsx` to read `--font-display` / `--font-mono`; switch landing page to `font-display` / `font-sans` / `font-mono`, tighten spacing, align borders/glow with the signed-in Flight Deck. Screenshot & verify at 375, 768, 1280 px.
+8. **Final verification & PR update:** Run `node_modules/.bin/tsc --noEmit`, `npm test`, and the production `next build`; copy final 1280 px and 375 px screenshots of dashboard, onboarding, AI keys, sign in, and landing page to `/private/tmp/claude-501/s/657253280647/scratchpad/design-shots/`; push to the open draft PR (fast-forward only) and add a "Design pass" section via `gh pr edit`; set `STATUS: DONE`.
+
+## Design notes
+- **Fonts (`app/layout.tsx`, `tailwind.config.ts`):** `--font-display` = `Bricolage Grotesque` (`font-display`), `--font-sans` = `Hanken Grotesk` (`font-sans`), `--font-mono` = `JetBrains Mono` (`font-mono`). Use `tabular-nums` for counts, scores, timestamps, keys, status codes.
+- **Tokens & layering (`tailwind.config.ts`, `app/globals.css`):**
+  - Canvas: `bg-ctp-crust` (`#11111b`)
+  - Primary panel/nav surface: `bg-ctp-mantle` (`#181825`) with `border-ctp-surface1` (`#45475a`) and top inner highlight `shadow-[inset_0_1px_0_0_rgba(205,214,244,0.05)]`
+  - Elevated rows / hover surface: `bg-ctp-base` (`#1e1e2e`) / `bg-ctp-surface0` (`#313244`)
+  - Recessed inputs/textareas/selects: `bg-ctp-crust` with `border-ctp-overlay0/80` (3.84:1 on crust, 3.59:1 on mantle — meets WCAG AA 3:1 UI border contrast)
+  - Accents: `ctp-mauve` (`#cba6f7`) primary, `ctp-peach` (`#fab387`) needs-you/warning, `ctp-green` (`#a6e3a1`) done/running, `ctp-blue` (`#89b4fa`) queued/info, `ctp-red` (`#f38ba8`) error.
+  - Contrast guardrails (computed): on `base`/`surface0`, never use `overlay0` or `overlay1` for body/small text (below 4.5:1); use `subtext0` (`#a6adc8`, 7.37:1 on base / 5.65:1 on surface0) or `subtext1` (`#bac2de`). On `crust`/`mantle`, `overlay2` (`#9399b2`, >= 6.22:1) and `subtext0` (>= 7.89:1) pass AA cleanly.
+- **Atmosphere & motion (`app/globals.css`):** `.flight-grain` (fixed 2.8% opacity SVG noise), `.flight-header-glow` (mauve/blue radial behind `PageHeader`), `.animate-enter` + `.enter-delay-1..5` (45–50ms staggered one-shot entrance), `.animate-status-breathe` (only on running `StatusLight`). All stop under `prefers-reduced-motion: reduce`.
+- **Shared components (`components/ui.tsx`, `components/autopilot-ui.tsx`):** `PageHeader`, `Panel`, `StatTile`, `StatusLight`, `StatusChip`, `ScoreRing`, `Monogram`, `EmptyState`, `Skeleton`, `Notice`, `Stepper`, plus `Button`, `Card`, `Badge`, `Input`, `Textarea`, `Label`, `Table*`, `Select`, `Switch`, `Checkbox`, `Spinner`.
+- **Pages completed:** Foundation complete; pages 1–7 pending.
 
 ## Decisions
-(none yet)
+- **Surface depth hierarchy:** Chose `crust` (`#11111b`) as page canvas, `mantle` (`#181825`) as `Panel`/`Card`/`Table` surface, `base` (`#1e1e2e`) for nested/hover rows, and `crust` with `overlay0` border for form inputs so every layer has crisp separation and >= 3:1 interactive border contrast.
+- **Consolidated `Notice`:** Moved `Notice` into `components/ui.tsx` (supporting `info | warn | error | success` plus backwards-compatible `default | ok` aliases) and re-exported it from `components/autopilot-ui.tsx` so all pages share one accessible component with inline SVG icons.
+- **Tap target sizing:** Standard `Button` (`md`) and `Input`/`Select` default to `min-h-[44px]` so mobile tap targets meet 44 px without per-page overrides.
 
 ## Ruled out
-(nothing yet)
+- Using `ctp-overlay0` or `ctp-overlay1` for small/body text on `base` or `surface0`: contrast ratios are 3.36:1 / 4.44:1 on `base` and 2.57:1 / 3.40:1 on `surface0` (below WCAG AA 4.5:1). Use `ctp-subtext0` or `ctp-subtext1` instead.
+- Running `node_modules/.bin/tsc` or `npm test` inside the default terminal sandbox: `node_modules` in this worktree is a symlink to `/Users/bulmanik/Documents/GitHub/Hireloop/node_modules`, so command execution needs `BypassSandbox: true` (never edit files in `/Users/bulmanik/Documents/GitHub/Hireloop`).
 
 ## How to run tests
-(unknown yet)
+- Typecheck: `node_modules/.bin/tsc --noEmit` (with `BypassSandbox: true`)
+- Unit tests: `npm test` (with `BypassSandbox: true`; 282 tests)
+- Production build check:
+  `NEXT_PUBLIC_APP_URL=http://localhost:3000 BETTER_AUTH_URL=http://localhost:3000 BETTER_AUTH_SECRET='ci-test-secret-min-32-characters-long!!' API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' DATABASE_URL=postgresql://hireloop:hireloop@localhost:5432/hireloop node node_modules/next/dist/bin/next build`
+- E2E dev server for screenshots: `HL_REPO="$(pwd)" HL_PORT=3413 bash /private/tmp/claude-501/s/657253280647/scratchpad/e2e/start-e2e.sh` in background, then screenshot with Playwright from `career-ops/node_modules/playwright` into `.relay/screens/<page>-<width>.png`, stopping the dev server between runs.
 
 ## Notes for the next agent
-(none yet)
+- In this worktree, `node_modules` symlinks to `/Users/bulmanik/Documents/GitHub/Hireloop/node_modules` and `.git` points into the main repo's `.git/worktrees/`. Any command touching `node_modules` or `git` needs `BypassSandbox: true`. Never modify anything under `/Users/bulmanik/Documents/GitHub/Hireloop`.
+- Two open PRs against `main` currently exist (`#8` `cerebral/20261215T040226`, `#7` `server-fixes`); at the finish step check `git rev-parse --abbrev-ref HEAD` / `gh pr list --state open --base main` to match the right PR branch before pushing.
+- `app/globals.css` sets `body { background-color: #11111b; }`, while auth pages (`app/login`, `app/register`, `app/forgot-password`, `app/reset-password`) still hardcode `bg-[#0f0f1a]` and older pages (`components/nav.tsx`, etc.) still use `bg-ctp-base` — those will be updated as each page step is completed.
 
 ## Relay log

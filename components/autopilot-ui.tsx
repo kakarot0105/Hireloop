@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+export { Notice } from "@/components/ui";
 
 // Small pieces shared by the Autopilot pages. They follow components/ui.tsx.
 
@@ -11,7 +12,7 @@ export function Select({
 }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`w-full bg-ctp-base border border-ctp-surface1 rounded-lg px-3 py-2.5 text-ctp-text focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve ${className}`}
+      className={`w-full min-h-[44px] bg-ctp-crust border border-ctp-overlay0/80 rounded-lg px-3.5 py-2.5 text-sm text-ctp-text transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve ${className}`}
       {...props}
     >
       {children}
@@ -38,12 +39,12 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 disabled:opacity-50 disabled:cursor-not-allowed ${
-        checked ? "bg-ctp-green border-ctp-green" : "bg-ctp-surface1 border-ctp-surface1"
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve focus-visible:ring-offset-2 focus-visible:ring-offset-ctp-crust disabled:opacity-50 disabled:cursor-not-allowed ${
+        checked ? "bg-ctp-green border-ctp-green" : "bg-ctp-surface0 border-ctp-overlay0"
       }`}
     >
       <span
-        className={`inline-block h-5 w-5 rounded-full bg-ctp-base shadow transition-transform ${
+        className={`inline-block h-5 w-5 rounded-full bg-ctp-crust shadow transition-transform duration-150 ${
           checked ? "translate-x-6" : "translate-x-1"
         }`}
       />
@@ -63,13 +64,13 @@ export function Checkbox({
   id: string;
 }) {
   return (
-    <label htmlFor={id} className="flex items-start gap-3 cursor-pointer text-sm text-ctp-text">
+    <label htmlFor={id} className="flex items-start gap-3 cursor-pointer text-sm text-ctp-text leading-relaxed">
       <input
         id={id}
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 accent-[#cba6f7] focus:ring-2 focus:ring-ctp-mauve/50"
+        className="mt-1 h-4 w-4 shrink-0 rounded accent-[#cba6f7] focus:ring-2 focus:ring-ctp-mauve/50"
       />
       <span>{children}</span>
     </label>
@@ -78,28 +79,8 @@ export function Checkbox({
 
 export function Spinner() {
   return (
-    <div className="min-h-[60vh] flex items-center justify-center">
+    <div className="min-h-[60vh] flex items-center justify-center" role="status" aria-label="Loading">
       <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-    </div>
-  );
-}
-
-export function Notice({
-  tone = "default",
-  children,
-}: {
-  tone?: "default" | "warn" | "error" | "ok";
-  children: React.ReactNode;
-}) {
-  const tones = {
-    default: "border-ctp-surface1 bg-ctp-surface0 text-ctp-subtext0",
-    warn: "border-ctp-yellow/40 bg-ctp-yellow/10 text-ctp-yellow",
-    error: "border-ctp-red/40 bg-ctp-red/10 text-ctp-red",
-    ok: "border-ctp-green/40 bg-ctp-green/10 text-ctp-green",
-  };
-  return (
-    <div role={tone === "error" ? "alert" : "status"} className={`rounded-lg border px-4 py-3 text-sm ${tones[tone]}`}>
-      {children}
     </div>
   );
 }
