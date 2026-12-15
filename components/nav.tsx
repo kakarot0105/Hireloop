@@ -232,20 +232,24 @@ export function Nav() {
                     <span>More</span>
                     <svg
                       aria-hidden="true"
-                      className={`w-3.5 h-3.5 text-ctp-overlay2 transition-transform duration-150 ${
-                        moreOpen ? "rotate-180 text-ctp-mauve" : ""
+                      className={`w-3.5 h-3.5 transition duration-150 ${
+                        moreOpen ? "rotate-180 text-ctp-mauve" : "text-ctp-overlay2"
                       }`}
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
                     >
-                      <path d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.39a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z" />
+                      <path d="M4 6l4 4 4-4" />
                     </svg>
                     <span aria-hidden="true" className={underlineClass(moreActive)} />
                   </button>
                   {moreOpen && (
                     <div
                       id="nav-more"
-                      className="absolute left-0 top-full mt-2 w-56 rounded-xl border border-ctp-surface2/90 bg-ctp-mantle/95 backdrop-blur-md py-1.5 shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_18px_40px_-12px_rgba(0,0,0,0.7)] z-50"
+                      className="absolute left-0 top-full mt-2 w-56 rounded-xl border border-ctp-surface2/90 bg-ctp-mantle py-1.5 shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_18px_40px_-12px_rgba(0,0,0,0.7)] z-50"
                     >
                       <div className="px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ctp-overlay2 border-b border-ctp-surface1/60 mb-1">
                         Tools &amp; Settings
@@ -306,7 +310,7 @@ export function Nav() {
                   {bellOpen && (
                     <div
                       id="nav-notifications"
-                      className="fixed left-4 right-4 top-[64px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 bg-ctp-mantle/95 backdrop-blur-md border border-ctp-surface2/90 rounded-xl shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_18px_40px_-12px_rgba(0,0,0,0.7)] overflow-hidden z-50"
+                      className="fixed left-4 right-4 top-[64px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 bg-ctp-mantle border border-ctp-surface2/90 rounded-xl shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_18px_40px_-12px_rgba(0,0,0,0.7)] overflow-hidden z-50"
                     >
                       <div className="px-4 py-2.5 border-b border-ctp-surface1/80 flex items-center justify-between">
                         <span className="font-mono text-[11px] font-semibold text-ctp-overlay2 uppercase tracking-[0.14em]">
