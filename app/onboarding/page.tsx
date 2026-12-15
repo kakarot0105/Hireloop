@@ -553,9 +553,9 @@ export default function OnboardingPage() {
                 </Notice>
               )}
               <Notice>
-                Without your own keys, you get up to 5 free tailored applications a day on shared free AI services (resets
-                at 00:00 UTC). Your resume text is sent to those services. Add your own free keys at any time to lift
-                the limit.
+                Without your own keys, you get up to 5 free tailored applications a day (resets at 00:00 UTC), and your
+                resume goes to the shared free AI services. With your own keys, it goes only to the services you added;
+                Google Gemini is used only after its opt-in. Add your own free keys at any time to lift the limit.
               </Notice>
             </div>
           </Card>
@@ -599,8 +599,9 @@ export default function OnboardingPage() {
 
           <Card>
             <Checkbox id="consent" checked={consent} onChange={setConsent}>
-              I want Hireloop to apply to jobs for me, using my resume and the answers above, within these limits. I can turn it
-              off at any time.
+              I want Hireloop to apply to jobs for me, using my resume and the answers above, within these limits. Without
+              my own keys, my resume goes to the shared free AI services. With my own keys, it goes only to the services
+              I added; Google Gemini is used only after its opt-in. I can turn it off at any time.
             </Checkbox>
             {!consent && (
               <p className="text-xs text-ctp-overlay0 mt-3 pl-7">
@@ -608,7 +609,8 @@ export default function OnboardingPage() {
               </p>
             )}
             <p className="text-sm text-ctp-subtext0 mt-3 pl-7">
-              What Hireloop stores, who receives it and how to delete it:{" "}
+              See the shared AI services, whether they may train on your data, what Hireloop stores, and how to delete
+              it on the{" "}
               <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-ctp-mauve hover:underline">
                 privacy page<span className="sr-only"> (opens in a new tab)</span>
               </Link>

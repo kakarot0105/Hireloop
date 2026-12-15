@@ -121,19 +121,24 @@ export default function LandingPage() {
               <div className="grid gap-1 py-6 sm:grid-cols-[11rem_1fr] sm:gap-6">
                 <dt className="font-semibold text-ctp-green">Up to 5 a day free</dt>
                 <dd className="leading-relaxed text-ctp-text">
-                  Tailored applications work with no setup at all on shared free AI services (resets daily at 00:00 UTC).
+                  Without your own keys, your resume goes to the shared free AI services (resets daily at 00:00 UTC).
                 </dd>
               </div>
               <div className="grid gap-1 py-6 sm:grid-cols-[11rem_1fr] sm:gap-6">
                 <dt className="font-semibold text-ctp-blue">Lift the limit</dt>
                 <dd className="leading-relaxed text-ctp-text">
-                  Paste your own free AI keys once. Providers such as Groq, Cerebras, OpenRouter and NVIDIA give free keys.
+                  With your own free AI keys (such as Groq, Cerebras, OpenRouter and NVIDIA), your resume goes only to
+                  the services you added. Google Gemini is used only after its opt-in.
                 </dd>
               </div>
             </dl>
             <p className="mt-6 max-w-xl text-sm leading-relaxed text-ctp-subtext0">
               Free keys have daily limits, so how many applications Hireloop can send each day depends on the keys
-              you add.
+              you add. See the{" "}
+              <Link href="/privacy" className={`text-ctp-text underline underline-offset-4 hover:text-ctp-mauve ${focus}`}>
+                privacy page
+              </Link>{" "}
+              for the shared AI services and whether they may train on data.
             </p>
           </div>
         </div>

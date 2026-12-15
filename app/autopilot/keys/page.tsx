@@ -272,8 +272,13 @@ export default function KeysPage() {
       </Link>
       <h1 className="text-2xl font-bold mt-2">AI keys</h1>
       <p className="text-ctp-subtext0 mt-1 max-w-2xl">
-        Hireloop uses free AI services to tailor your resume. Each key is tested before it is saved, stored encrypted, and never
-        shown again.
+        Without your own keys, your resume goes to the shared free AI services. With your own keys, it goes only to the
+        services you added; Google Gemini is used only after its opt-in. Each key is tested before it is saved, stored
+        encrypted, and never shown again. See the{" "}
+        <Link href="/privacy" className="text-ctp-mauve hover:underline">
+          privacy page
+        </Link>{" "}
+        for which shared services may train on data.
       </p>
       {view.isOwner && (
         <p className="text-sm text-ctp-subtext0 mt-2 max-w-2xl">

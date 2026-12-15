@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PROVIDERS } from "@/lib/ai-providers";
 
 export const metadata: Metadata = {
   title: "Privacy (test version) | Hireloop",
 };
 
 const link = "text-ctp-mauve underline underline-offset-4 hover:text-ctp-lavender";
+const SHARED_AI_SERVICES = PROVIDERS.filter((p) => p.id !== "custom");
 
 export default function PrivacyPage() {
   const contact = process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim();
@@ -39,11 +41,20 @@ export default function PrivacyPage() {
         <h2 id="receives" className="text-xl font-semibold text-ctp-text">Who receives your data</h2>
         <ul className="mt-3 list-disc space-y-2 pl-5 leading-relaxed text-ctp-subtext0">
           <li>
-            AI services. To match jobs and tailor your resume, Hireloop sends your resume and the job text to the AI
-            service in use: the shared Groq service, or the providers whose keys you added.
-          </li>
-          <li>
-            Google Gemini, only if you tick its opt-in. Google may use the data sent to it to improve its products.
+            AI services. To tailor your resume and answer form questions, Hireloop sends your resume and job text to an
+            AI service. Without your own key, your resume goes to the shared free services below. With your own keys, it
+            goes only to the services you added. Google Gemini is used only after its opt-in.
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+              {SHARED_AI_SERVICES.map((p) => (
+                <li key={p.id}>
+                  <span className="text-ctp-text">{p.name}</span>:{" "}
+                  {p.trainsOnPrompts
+                    ? "may use the data it receives for training"
+                    : "does not use the data it receives for training"}
+                  {p.optIn ? " (used only after opt-in)" : ""}.
+                </li>
+              ))}
+            </ul>
           </li>
           <li>
             Employers. When Hireloop fills in an application form, the employer&apos;s form receives your tailored
