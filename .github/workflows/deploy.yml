@@ -40,7 +40,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           password: ${{ secrets.VPS_PASSWORD }}
-          source: ".next,public,package.json,package-lock.json,next.config.mjs,migrations,career-ops"
+          source: ".next,public,package.json,package-lock.json,next.config.mjs,migrations,career-ops,scripts"
           target: /var/www/hireloop
           rm: false
 
@@ -90,6 +90,8 @@ jobs:
             GITHUB_CLIENT_SECRET=${{ secrets.GH_CLIENT_SECRET }}
             NEXT_PUBLIC_APP_URL=https://hireloop.cloud
             CRON_SECRET=${{ secrets.CRON_SECRET }}
+            RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}
+            HIRELOOP_EMAIL_FROM="${{ secrets.HIRELOOP_EMAIL_FROM }}"
             CAREER_OPS_PATH=/var/www/hireloop/career-ops
             HIRELOOP_FREE_TIER_LIMITS=production
             NODE_ENV=production
@@ -102,15 +104,50 @@ jobs:
             if [ -d "career-ops" ]; then
               cd career-ops
               npm install --omit=dev --legacy-peer-deps
-              npx playwright install chromium || true
+              # --with-deps also installs the Linux libraries Chromium needs to start.
+              npx playwright install --with-deps chromium || true
               cd ..
             fi
 
-            # Run database migrations
+            # Run database migrations. Every file is safe to run again. As
+            # before, every statement runs even if one fails, but errors now
+            # show in this log instead of being hidden ("already exists"
+            # notices stay hidden).
             if [ -d "migrations" ]; then
               for f in migrations/*.sql; do
-                [ -f "$f" ] && sudo -u postgres psql -d hireloop -f "$f" 2>/dev/null || true
+                [ -f "$f" ] || continue
+                out="$(sudo -u postgres env PGOPTIONS='-c client_min_messages=warning' psql -d hireloop -q -f "$f" 2>&1)" || true
+                if [ -n "$out" ]; then echo "$out"; fi
+                if echo "$out" | grep -q "ERROR"; then
+                  echo "::warning::Migration $f had errors; see the lines above"
+                fi
               done
+            fi
+
+            # Migrations run as the postgres admin, so their tables belong to it.
+            # Let the app's user (hireloop) use every table and sequence, now and
+            # in future migrations.
+            sudo -u postgres psql -d hireloop -v ON_ERROR_STOP=1 -q -c "
+              GRANT USAGE ON SCHEMA public TO hireloop;
+              GRANT ALL ON ALL TABLES IN SCHEMA public TO hireloop;
+              GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO hireloop;
+              ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO hireloop;
+              ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO hireloop;
+            " || echo "::warning::Could not grant the app's database user access to the tables"
+
+            # Check, as the app's own database user, that it can read the
+            # Autopilot tables. The result is printed in this deploy's log.
+            APP_DB_URL="$(grep -E '^DATABASE_URL=' .env.production.local | tail -1 | cut -d= -f2-)"
+            if PGCONNECT_TIMEOUT=10 psql "$APP_DB_URL" -w -q -t -c "
+                 SELECT 1 FROM autopilot_settings LIMIT 1;
+                 SELECT 1 FROM auto_applications LIMIT 1;
+                 SELECT 1 FROM company_boards LIMIT 1;
+                 SELECT 1 FROM user_ai_keys LIMIT 1;
+                 SELECT 1 FROM ai_usage_daily LIMIT 1;
+                 SELECT 1 FROM form_answer_cache LIMIT 1;" > /dev/null; then
+              echo "DB check passed: the app's database user can read the Autopilot tables"
+            else
+              echo "::warning::DB check failed: the app's database user cannot read the Autopilot tables"
             fi
 
             # Start or restart with PM2
@@ -120,6 +157,14 @@ jobs:
               PORT=3000 pm2 start npm --name "hireloop" -- start
               pm2 save
               pm2 startup systemd -u root --hp /root | tail -1 | bash || true
+            fi
+
+            # Install the cron jobs: Autopilot every 15 minutes, scheduled
+            # searches every hour. Replaces earlier Hireloop lines, never duplicates.
+            if bash scripts/setup-cron.sh > /dev/null; then
+              echo "Cron jobs installed"
+            else
+              echo "::warning::Cron jobs not installed: CRON_SECRET or NEXT_PUBLIC_APP_URL is missing"
             fi
 
       - name: Configure Nginx and SSL

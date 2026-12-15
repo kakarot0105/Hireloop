@@ -2,20 +2,36 @@
 # Install the Hireloop cron jobs on the VPS:
 #   - scheduled searches, every hour
 #   - Autopilot tick, every 15 minutes
-# Run this on the VPS: bash scripts/setup-cron.sh
+# The deploy runs this after every release; it can also be run by hand on the
+# VPS: bash scripts/setup-cron.sh
 # Safe to run again: existing Hireloop lines are replaced, never duplicated.
+#
+# CRON_SECRET and NEXT_PUBLIC_APP_URL come from the environment, or else from
+# the app's env files: .env.production.local (the one the deploy writes), then
+# .env. Only those two keys are read; the files are not run as shell code.
 
-# Load .env from project root (two levels up from scripts/)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_FILE="$SCRIPT_DIR/../.env"
-if [ -f "$ENV_FILE" ]; then
-  set -o allexport
-  source "$ENV_FILE"
-  set +o allexport
-fi
+APP_DIR="$SCRIPT_DIR/.."
+
+# The value of the last "KEY=value" line in a file, without surrounding quotes.
+env_value() {
+  [ -f "$2" ] || return 0
+  grep -E "^$1=" "$2" | tail -1 | cut -d= -f2- | sed -E "s/^\"(.*)\"$/\\1/; s/^'(.*)'$/\\1/"
+}
+
+for key in CRON_SECRET NEXT_PUBLIC_APP_URL; do
+  [ -n "${!key}" ] && continue
+  for f in "$APP_DIR/.env.production.local" "$APP_DIR/.env"; do
+    v="$(env_value "$key" "$f")"
+    if [ -n "$v" ]; then
+      printf -v "$key" '%s' "$v"
+      break
+    fi
+  done
+done
 
 if [ -z "${CRON_SECRET}" ] || [ -z "${NEXT_PUBLIC_APP_URL}" ]; then
-  echo "CRON_SECRET and NEXT_PUBLIC_APP_URL must be set (in .env or the environment)." >&2
+  echo "CRON_SECRET and NEXT_PUBLIC_APP_URL must be set (in the environment, .env.production.local or .env)." >&2
   exit 1
 fi
 
