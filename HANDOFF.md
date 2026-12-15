@@ -42,12 +42,12 @@ STEPS
   - `fix-truth-checks` (`6d8fc85`): clean auto-merge. Changed: `lib/ats.ts`, `lib/autopilot-server.ts`, `lib/autopilot.ts`, `lib/tailor.ts`, `tests/ats.test.ts`, `tests/autopilot.test.ts`, `tests/tailor.test.ts`.
 - Verified `node_modules/.bin/tsc --noEmit` (0 errors) and `npm test` (275/275 passing).
 - Changed default minimum ATS score for new users from 80 to 60 and added a "Remove saved key" button in Settings (`lib/autopilot-validate.ts`, `app/onboarding/page.tsx`, `app/settings/settings-page-client.tsx`, `tests/autopilot-validate.test.ts`); verified `tsc --noEmit` (0 errors) and `npm test` (276/276 passing).
+- Ran full Step 3 checks (no code changes needed): confirmed `008_autopilot_min_ats_default.sql` (`autopilot_settings.min_ats` default `60`) was already applied on both `hireloop_it_main` and `hireloop_e2e`, passed `tsc --noEmit` (0 errors), `npm test` (276/276), `npm run test:integration` (13/13 against Colima Postgres on `127.0.0.1:54329`), and `next build` (42/42 static pages, lint & typecheck clean).
 
 ## Next steps
-1. Run all checks (`tsc --noEmit`, `npm test`, `npm run test:integration` against Colima Postgres on 127.0.0.1:54329, and `next build`) and fix any failures.
-2. Run browser E2E verification against `http://localhost:3413` using `start-e2e.sh` and Playwright (signup, onboarding PDF upload + consent, Run now summary, responsive nav at 768/1024/1280px, `/privacy` signed out, forgot password neutral message, delete account), saving screenshots to `.relay/screens/` without committing them; fix any issues and re-run step 1 checks.
-3. Push branch to origin and open ONE draft PR into `main` (without merging).
-4. Set `STATUS: DONE` in `HANDOFF.md`.
+1. Run browser E2E verification against `http://localhost:3413` using `HL_REPO="$(pwd)" HL_PORT=3413 bash /private/tmp/claude-501/s/657253280647/scratchpad/e2e/start-e2e.sh` and Playwright (from `career-ops/node_modules`): signup with `@example.test`, onboarding upload of `tests/fixtures/resume/sample.pdf` + consent, press Run now and verify run summary on `/autopilot`, responsive nav at 768/1024/1280px (no sideways scroll, no link wrapping onto 2 lines), `/privacy` when signed out, Forgot password neutral message, "Delete my account" in Settings removes account and signs out; save screenshots in `.relay/screens/` (do not commit them), stop the dev server, and if anything needed fixing re-run Step 3 checks.
+2. Push branch to origin and open ONE draft PR into `main` (without merging), following the exact title/body requirements in Step 5.
+3. Set `STATUS: DONE` in `HANDOFF.md`.
 
 ## Decisions
 - Merged each helper branch as soon as it committed with a clean worktree (`fix-account`, then `fix-ai-limits`, then `fix-truth-checks`).
@@ -60,13 +60,15 @@ STEPS
 - (nothing yet)
 
 ## How to run tests
-- Typecheck: `node_modules/.bin/tsc --noEmit` (needs `BypassSandbox: true` in this worktree because `node_modules` is a symlink to `../Hireloop/node_modules`)
-- Unit tests: `npm test` (runs `node --experimental-strip-types --test "tests/**/*.test.ts"`; 276/276 pass)
-- Integration tests & build: see Step 3 in Goal (`npm run test:integration` against Colima Postgres on `127.0.0.1:54329`, and `next build` — not run yet in this session)
+- Typecheck: `node_modules/.bin/tsc --noEmit` (needs `BypassSandbox: true` in this worktree because `node_modules` is a symlink to `../Hireloop/node_modules`) — 0 errors
+- Unit tests: `npm test` (runs `node --experimental-strip-types --test "tests/**/*.test.ts"`; needs `BypassSandbox: true`) — 276/276 pass
+- Integration tests: `DATABASE_URL=postgresql://hireloop@127.0.0.1:54329/hireloop_it_main API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' npm run test:integration` (needs `BypassSandbox: true` for `node_modules` symlink and Colima Postgres at `127.0.0.1:54329`) — 13/13 pass (`account-delete.itest.ts`, `ai-router-db.itest.ts`, `autopilot-server.itest.ts`)
+- Production build: `NEXT_PUBLIC_APP_URL=http://localhost:3000 BETTER_AUTH_URL=http://localhost:3000 BETTER_AUTH_SECRET='ci-test-secret-min-32-characters-long!!' API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' DATABASE_URL=postgresql://hireloop:hireloop@localhost:5432/hireloop node node_modules/next/dist/bin/next build` (needs `BypassSandbox: true`) — passes cleanly (42/42 static pages)
 
 ## Notes for the next agent
 - Because this is a git worktree (`.git` points to `/Users/bulmanik/Documents/GitHub/Hireloop/.git/worktrees/hl-fix-ui` and `node_modules` symlinks to `../Hireloop/node_modules`), git commands and `node_modules/.bin/tsc` / `npm test` fail in Standard Sandbox Mode and require `BypassSandbox: true`.
 - `GIT_EDITOR` / `core.editor` is `false`, so `git merge --no-ff` leaves the merge staged for `git commit -m ...` even when there are no conflicts.
-- `fix-account` added `tests/integration/account-delete.itest.ts` (in addition to existing integration tests); verify all integration tests and `next build` in the checks step, and ensure any new migration files (such as `008_autopilot_min_ats_default.sql`) are applied to `hireloop_it_main` and `hireloop_e2e` if not already applied.
+- Colima Postgres on `127.0.0.1:54329` is currently running; `nc -z 127.0.0.1 54329` appears down inside the sandbox (network blocked) and succeeds with `BypassSandbox: true`.
+- `migrations/008_autopilot_min_ats_default.sql` is already applied to both `hireloop_it_main` and `hireloop_e2e` (`autopilot_settings.min_ats` default is `60`).
 
 ## Relay log
