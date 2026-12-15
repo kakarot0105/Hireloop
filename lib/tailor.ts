@@ -40,6 +40,8 @@ export interface TailorDeps {
     | "findUnsupportedNumbers"
     | "findDroppedNumbers"
     | "restoreKeywordCase"
+    | "restoreFigureSpelling"
+    | "findMovedClaims"
     | "requirementsExcerpt"
   >;
   /** Called after every AI call so the caller can save the row. */
@@ -73,7 +75,7 @@ export interface TailorResult {
   tokens_used: number;
   aiCalls: number;
   unsupported: string[];
-  /** Structure problems of the last draft (changed headings, template text, third-person cover note). */
+  /** Structure problems of the last draft (changed headings, template text, third-person cover note, facts moved between roles). */
   structure: string[];
 }
 
@@ -217,6 +219,14 @@ export function buildRewritePrompt(args: RewritePromptArgs): { system: string; u
   const placeholders = structure.filter((p) => /^(placeholder text|repeated heading)/.test(p));
   if (placeholders.length) {
     fixes.push(`REPLACE template text with the real lines from the base resume: ${placeholders.join("; ")}`);
+  }
+  const moved = structure
+    .map((p) => p.match(/^moved "(.*)" to "(.*)"$/))
+    .filter((m): m is RegExpMatchArray => m !== null);
+  if (moved.length) {
+    fixes.push(
+      `MOVE BACK these facts: the base resume states each one under a different role, so remove it from the role named here:\n${moved.map((m) => `- ${m[1]} (under "${m[2]}")`).join("\n")}`,
+    );
   }
   if (structure.some((p) => p.startsWith("cover note is in the third person"))) {
     fixes.push(`REWRITE the cover note in the first person ("I"), at most ${COVER_NOTE_WORDS} words, without the candidate's name.`);
@@ -453,7 +463,8 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
   const supportedSet = new Set(supported);
   // Keywords are lower-cased internally; the AI sees them spelled as in the base resume.
   const spelled = (terms: string[]) => terms.map((t) => ats.restoreKeywordCase(t, baseResume, [t]));
-  const tidy = (text: string) => ats.restoreKeywordCase(stripInlineEmphasis(text, baseResume), baseResume, supported);
+  const tidy = (text: string) =>
+    ats.restoreFigureSpelling(ats.restoreKeywordCase(stripInlineEmphasis(text, baseResume), baseResume, supported), baseResume);
   // Figures past the prompt's resume cap were never shown to the AI.
   const shownBase = capAtLine(baseResume, RESUME_CAP);
 
@@ -463,7 +474,9 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
     const unsupported = ats
       .findUnsupportedClaims(text, baseResume, jobText, { jobTitle: input.jobTitle, company: input.company })
       .concat(ats.findUnsupportedNumbers(text, baseResume));
-    const structure = findStructureProblems(text, baseResume).concat(findThirdPersonCoverNote(d.coverNote, baseResume));
+    const structure = findStructureProblems(text, baseResume)
+      .concat(findThirdPersonCoverNote(d.coverNote, baseResume))
+      .concat(ats.findMovedClaims(d.resumeMd, baseResume));
     const addable = s.missing.filter((t) => supportedSet.has(t));
     const dropped = ats.findDroppedNumbers(d.resumeMd, shownBase);
     const acceptable = s.score >= minAts && unsupported.length === 0 && structure.length === 0;
@@ -556,11 +569,13 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
   const badNumbers = ev.unsupported.filter((u) => u.startsWith("number ")).map((u) => u.slice(7));
   if (badSkills.length) reasons.push(`Could not remove unsupported skills: ${badSkills.join(", ")}`);
   if (badNumbers.length) reasons.push(`Could not remove numbers not in your resume: ${badNumbers.join(", ")}`);
-  const brokenStructure = ev.structure.filter((p) => !p.startsWith("cover note"));
+  const brokenStructure = ev.structure.filter((p) => !p.startsWith("cover note") && !p.startsWith("moved "));
   if (brokenStructure.length) {
     const shown = brokenStructure.slice(0, 3).join("; ");
     reasons.push(`The AI changed your resume's headings or left template text: ${shown}${brokenStructure.length > 3 ? "; ..." : ""}`);
   }
+  const movedFacts = ev.structure.filter((p) => p.startsWith("moved ")).map((p) => p.replace(/^moved "(.*)" to "(.*)"$/, '$1 under "$2"'));
+  if (movedFacts.length) reasons.push(`The AI moved facts to a different job: ${movedFacts.join("; ")}`);
   if (ev.structure.some((p) => p.startsWith("cover note"))) reasons.push("The cover note was not written in the first person");
   if (ev.score < minAts) {
     reasons.push(`ATS score ${ev.score} is below your minimum of ${minAts} after ${plural(rewrites, "rewrite")}`);

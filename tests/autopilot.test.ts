@@ -893,6 +893,20 @@ test('an answer naming the company is used but not cached', async () => {
   assert.equal(h.store.cache.get(USER), undefined)
 })
 
+test('a "why this role" answer may name the field from the job post, but not claim it', async () => {
+  // "fintech" is in the job post, not in the resume.
+  const ok = harness({ fields: [...FIELDS_SIMPLE, OPEN_Q], formAnswer: JSON.stringify(['Fintech matters to me, and I want to work on payment reconciliation for retailers.']) })
+  ok.store.rows.push(makeRow({ status: 'tailored', resume_md: RESUME }))
+  await runForUserWith(ok.deps, USER)
+  assert.ok(filledIds(ok.submitCalls[0].reply).includes('why'))
+
+  const claimed = harness({ fields: [...FIELDS_SIMPLE, OPEN_Q], formAnswer: JSON.stringify(['I want this role because I have built Fintech products for 9 years.']) })
+  claimed.store.rows.push(makeRow({ status: 'tailored', resume_md: RESUME }))
+  await runForUserWith(claimed.deps, USER)
+  assert.equal(claimed.store.rows[0].status, 'needs_user')
+  assert.match(claimed.store.rows[0].reason!, /claimed something that is not in your resume: fintech, number 9 years$/)
+})
+
 test('an unsupported claim in a form answer gives needs_user and caches nothing', async () => {
   const h = harness({ fields: [...FIELDS_SIMPLE, OPEN_Q], formAnswer: JSON.stringify(['I led a Rust and Terraform migration that saved 47% of costs.']) })
   h.store.rows.push(makeRow({ status: 'tailored', resume_md: RESUME }))

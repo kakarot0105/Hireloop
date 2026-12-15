@@ -776,9 +776,12 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
         }
         const drafted = parseFormAnswers(reply.text, questions.length)
         const findings: string[] = []
-        for (const a of drafted) {
+        for (let i = 0; i < drafted.length; i++) {
+          const a = drafted[i]
           if (!a.trim() || /\bUNKNOWN\b/.test(a)) continue
-          for (const f of deps.ats.findUnsupportedClaims(a, baseResume, jobText, { jobTitle: row.title, company: row.company }).concat(deps.ats.findUnsupportedNumbers(a, baseResume))) {
+          // The question decides whether "why this company" answers may name job-post terms.
+          const opts = { jobTitle: row.title, company: row.company, question: questions[i] }
+          for (const f of deps.ats.findUnsupportedClaims(a, baseResume, jobText, opts).concat(deps.ats.findUnsupportedNumbers(a, baseResume))) {
             if (!findings.includes(f)) findings.push(f)
           }
         }
