@@ -43,11 +43,17 @@ STEPS
 - Verified `node_modules/.bin/tsc --noEmit` (0 errors) and `npm test` (275/275 passing).
 - Changed default minimum ATS score for new users from 80 to 60 and added a "Remove saved key" button in Settings (`lib/autopilot-validate.ts`, `app/onboarding/page.tsx`, `app/settings/settings-page-client.tsx`, `tests/autopilot-validate.test.ts`); verified `tsc --noEmit` (0 errors) and `npm test` (276/276 passing).
 - Ran full Step 3 checks (no code changes needed): confirmed `008_autopilot_min_ats_default.sql` (`autopilot_settings.min_ats` default `60`) was already applied on both `hireloop_it_main` and `hireloop_e2e`, passed `tsc --noEmit` (0 errors), `npm test` (276/276), `npm run test:integration` (13/13 against Colima Postgres on `127.0.0.1:54329`), and `next build` (42/42 static pages, lint & typecheck clean).
+- Ran browser E2E verification in headless Chromium (`career-ops/node_modules/playwright`) against `http://localhost:3413` via `/private/tmp/claude-501/s/657253280647/scratchpad/e2e/start-e2e.sh` (no repository files changed; screenshots saved in `.relay/screens/`, dev server and fixture server stopped afterward):
+  - `/privacy` returned HTTP 200 and rendered when signed out (`01-privacy.png`).
+  - `/forgot-password` showed the neutral `If an account exists for that email, we sent a link to reset the password.` status message (`02-forgot-password.png`).
+  - Signed up a new `@example.test` account on `/register`, redirected to `/onboarding?step=1`, uploaded `tests/fixtures/resume/sample.pdf` (`Read 185 characters from sample.pdf.`), verified `Lowest ATS score` defaulted to `60`, gave consent, and landed on `/autopilot` (`03-onboarding-step1-upload.png`, `04-onboarding-step4-consent.png`).
+  - Checked responsive nav on `/autopilot` at `768px`, `1024px`, and `1280px`: zero horizontal overflow (`docScrollWidth === width`) and zero nav link line wraps (`nav-768.png`, `nav-1024.png`, `nav-1280.png`).
+  - Clicked `Run now` on `/autopilot` and observed the run summary (`Run finished: 1 new job found, 1 skipped. 20 applications left in today's limit.`) plus the skipped Northwind Labs job card (`05-autopilot-run-summary.png`).
+  - Navigated to `/settings`, typed `DELETE`, clicked `Delete my account and data`, confirmed redirect to `/` signed out (`Sign in` visible) and `/autopilot` redirecting to `/login?next=%2Fautopilot` (`06-settings.png`, `07-after-delete.png`), with 0 console errors, 0 page errors, and 0 5xx responses.
 
 ## Next steps
-1. Run browser E2E verification against `http://localhost:3413` using `HL_REPO="$(pwd)" HL_PORT=3413 bash /private/tmp/claude-501/s/657253280647/scratchpad/e2e/start-e2e.sh` and Playwright (from `career-ops/node_modules`): signup with `@example.test`, onboarding upload of `tests/fixtures/resume/sample.pdf` + consent, press Run now and verify run summary on `/autopilot`, responsive nav at 768/1024/1280px (no sideways scroll, no link wrapping onto 2 lines), `/privacy` when signed out, Forgot password neutral message, "Delete my account" in Settings removes account and signs out; save screenshots in `.relay/screens/` (do not commit them), stop the dev server, and if anything needed fixing re-run Step 3 checks.
-2. Push branch to origin and open ONE draft PR into `main` (without merging), following the exact title/body requirements in Step 5.
-3. Set `STATUS: DONE` in `HANDOFF.md`.
+1. Push branch to origin and open ONE draft PR into `main` (without merging), following the exact title/body requirements in Step 5 (`gh pr create --draft --base main --title "Fix what testers found; add privacy page, account deletion and password reset"`, listing changes by area, checks run with results, unverified items: real email through Resend, a real employer site, GitHub and Google sign-in, and that migration 008 runs on deploy; ending with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`).
+2. Set `STATUS: DONE` in `HANDOFF.md`.
 
 ## Decisions
 - Merged each helper branch as soon as it committed with a clean worktree (`fix-account`, then `fix-ai-limits`, then `fix-truth-checks`).
@@ -55,6 +61,7 @@ STEPS
 - Committed `fix-ai-limits` and `fix-truth-checks` merge commits directly with `-m ... -m "Co-Authored-By: Claude <noreply@anthropic.com>"` (the environment has `GIT_EDITOR=false`, so `git merge --no-ff` pauses after auto-merge; also ensures merge commit messages do not mention any model name).
 - Kept `tests/migration.test.ts` checking `migrations/005_autopilot.sql` (`DEFAULT 80`) and `tests/autopilot.test.ts` explicit `min_ats: 80` fixture intact because neither tests `DEFAULTS.minAts` (migration 008 alters the DB default to 60); added a unit test in `tests/autopilot-validate.test.ts` asserting `DEFAULTS.minAts === 60`.
 - Rendered the "Remove saved key" button in `app/settings/settings-page-client.tsx` whenever `hasAiKey` is true, and displayed a persistent status/alert message (`aiKeyStatus`) below the field after `POST /api/settings` with `{ clearAiApiKey: true }` (and cleared it on `Save Settings`).
+- Ran the Step 4 Playwright E2E suite against the local dev server (`start-e2e.sh` on `:3413` + fixture boards on `:4411`) with target role `Software Engineer` and locations `Remote, Austin`; because every flow, responsive check, and console/network assertion passed with no defects found, made no code edits and did not need to re-run Step 3.
 
 ## Ruled out
 - (nothing yet)
@@ -70,5 +77,7 @@ STEPS
 - `GIT_EDITOR` / `core.editor` is `false`, so `git merge --no-ff` leaves the merge staged for `git commit -m ...` even when there are no conflicts.
 - Colima Postgres on `127.0.0.1:54329` is currently running; `nc -z 127.0.0.1 54329` appears down inside the sandbox (network blocked) and succeeds with `BypassSandbox: true`.
 - `migrations/008_autopilot_min_ats_default.sql` is already applied to both `hireloop_it_main` and `hireloop_e2e` (`autopilot_settings.min_ats` default is `60`).
+- E2E screenshots are saved under `.relay/screens/` (ignored by git, `git status --short` is clean); both `:3413` (dev server) and `:4411` (fixture server) are stopped.
+- The current branch name and commits can be inspected with `git log --oneline 5143070..HEAD` (remember `BypassSandbox: true` for `git` and `gh` commands if needed).
 
 ## Relay log
