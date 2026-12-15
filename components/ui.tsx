@@ -107,7 +107,7 @@ interface TextareaProps
 export function Textarea({ className = "", ...props }: TextareaProps) {
   return (
     <textarea
-      className={`w-full bg-ctp-crust border border-ctp-overlay0/80 rounded-lg px-3.5 py-3 text-sm text-ctp-text placeholder-ctp-overlay1 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve resize-y ${className}`}
+      className={`w-full bg-ctp-crust border border-ctp-overlay0 rounded-lg px-3.5 py-3 text-sm text-ctp-text placeholder-ctp-overlay1 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve resize-y ${className}`}
       {...props}
     />
   );
@@ -118,7 +118,7 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}
 export function Input({ className = "", ...props }: InputProps) {
   return (
     <input
-      className={`w-full min-h-[44px] bg-ctp-crust border border-ctp-overlay0/80 rounded-lg px-3.5 py-2.5 text-sm text-ctp-text placeholder-ctp-overlay1 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve aria-[invalid=true]:border-ctp-red ${className}`}
+      className={`w-full min-h-[44px] bg-ctp-crust border border-ctp-overlay0 rounded-lg px-3.5 py-2.5 text-sm text-ctp-text placeholder-ctp-overlay1 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve aria-[invalid=true]:border-ctp-red ${className}`}
       {...props}
     />
   );

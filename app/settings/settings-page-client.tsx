@@ -388,7 +388,7 @@ export function SettingsPageClient() {
                       placeholder={
                         hasFirecrawlKey
                           ? "•••••••••••••••• (enter to change)"
-                          : "fc_... (or leave blank to use server default)"
+                          : "fc_... (optional)"
                       }
                       value={firecrawlApiKey}
                       onChange={(e) => setFirecrawlApiKey(e.target.value)}
@@ -418,7 +418,7 @@ export function SettingsPageClient() {
                       placeholder={
                         hasApifyKey
                           ? "•••••••••••••••• (enter to change)"
-                          : "apify_api_... (or leave blank to use server default)"
+                          : "apify_api_... (optional)"
                       }
                       value={apifyApiKey}
                       onChange={(e) => setApifyApiKey(e.target.value)}
