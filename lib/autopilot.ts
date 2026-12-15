@@ -114,7 +114,7 @@ export interface Store {
   listEnabledUserIds(): Promise<string[]>
 }
 
-export type AiErrorKind = 'quota' | 'needs_keys' | 'unavailable' | 'other'
+export type AiErrorKind = 'quota' | 'needs_keys' | 'unavailable' | 'busy' | 'key_rejected' | 'other'
 
 export interface AutopilotChatRequest {
   task: 'tailor' | 'rewrite' | 'form_answer'
@@ -186,7 +186,7 @@ export interface RunSummary {
   needsUser: number
   skipped: number
   failed: number
-  stopped: 'quota' | 'needs_keys' | 'unavailable' | null
+  stopped: 'quota' | 'needs_keys' | 'unavailable' | 'busy' | 'key_rejected' | null
   usedToday: number
   remaining: number
   digest: 'not_due' | 'empty' | 'sent' | 'failed'

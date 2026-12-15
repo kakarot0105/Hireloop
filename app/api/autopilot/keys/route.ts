@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { PROVIDERS } from '@/lib/ai-providers'
 import { deleteUserKey, getRouterState, listKeyStatus, saveUserKey } from '@/lib/ai-router-db'
+import { splitCloudflareKey, validateCustomBaseUrl } from '@/lib/ai-router'
 import { sessionUser } from '@/lib/autopilot-api'
 import { allowRequest } from '@/lib/autopilot-validate'
 
@@ -51,8 +52,23 @@ export async function POST(req: NextRequest) {
   const info = PROVIDERS.find((p) => p.id === provider)
   if (!info) return NextResponse.json({ error: 'Unknown provider.' }, { status: 400 })
   if (info.keyless) return NextResponse.json({ error: 'This provider does not use a key.' }, { status: 400 })
-  const key = typeof body.key === 'string' ? body.key : ''
-  if (!key.trim()) return NextResponse.json({ error: 'Paste a key first.' }, { status: 400 })
+  const rawKey = typeof body.key === 'string' ? body.key : ''
+  const key = rawKey.trim()
+  if (!key) return NextResponse.json({ error: 'Paste a key first.' }, { status: 400 })
+  // Format-only checks that never contact a provider — these do NOT count toward the rate limit.
+  if (/\s/.test(key)) {
+    return NextResponse.json({ error: 'Paste the key without spaces or line breaks.' }, { status: 400 })
+  }
+  if (info.keyFormat === 'accountId:token' && !splitCloudflareKey(key)) {
+    return NextResponse.json({ error: 'Enter the Cloudflare key as accountId:token (account id, a colon, then the token).' }, { status: 400 })
+  }
+  const baseUrlRaw = typeof body.baseUrl === 'string' ? body.baseUrl : ''
+  const modelRaw = typeof body.model === 'string' ? body.model : ''
+  if (info.keyFormat === 'custom') {
+    const v = validateCustomBaseUrl(baseUrlRaw)
+    if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 })
+    if (!modelRaw.trim()) return NextResponse.json({ error: 'Enter a model id.' }, { status: 400 })
+  }
 
   if (info.optIn) {
     const { rows } = await getPool().query('SELECT gemini_opt_in FROM autopilot_settings WHERE user_id = $1', [user.id])
@@ -65,11 +81,15 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await saveUserKey(user.id, provider, key, {
-    baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
-    model: typeof body.model === 'string' ? body.model : undefined,
+    baseUrl: baseUrlRaw || undefined,
+    model: modelRaw || undefined,
   })
   if (!result.ok) {
-    return NextResponse.json({ error: result.error || 'The key test failed.', ...(await view(user.id)) }, { status: 400 })
+    const rawError = result.error || 'The key test failed.'
+    const friendlyError = /^HTTP (4\d\d)/.test(rawError)
+      ? `The provider rejected this key (${rawError.match(/^HTTP (4\d\d)/)![1]}). Check you copied all of it.`
+      : rawError
+    return NextResponse.json({ error: friendlyError, ...(await view(user.id)) }, { status: 400 })
   }
   return NextResponse.json({ ok: true, ...(await view(user.id)) })
 }

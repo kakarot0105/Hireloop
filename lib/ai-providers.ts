@@ -141,7 +141,7 @@ export const PROVIDERS: ProviderInfo[] = [
     steps: [
       'Sign in at aistudio.google.com with a Google account (no card needed).',
       'Open Get API key and click Create API key.',
-      'Copy the key and paste it here, then tick the opt-in box.',
+      'Tick the opt-in box below first, then copy the key and paste it here.',
     ],
     // Estimate: free-tier limits for these models are not published.
     dailyRequests: 250,

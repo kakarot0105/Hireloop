@@ -50,7 +50,7 @@ function ProviderCard({
   p: ProviderInfo;
   state: KeyState | undefined;
   geminiOptIn: boolean;
-  onOptIn: (v: boolean) => Promise<void>;
+  onOptIn: (v: boolean) => Promise<{ error?: string } | undefined>;
   onChange: (v: KeysView) => void;
 }) {
   const [key, setKey] = useState("");
@@ -60,6 +60,14 @@ function ProviderCard({
   const [msg, setMsg] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
   const blockedByOptIn = p.optIn && !geminiOptIn;
+  const ok = working(state) && (!p.optIn || geminiOptIn);
+
+  async function handleOptIn(v: boolean) {
+    const result = await onOptIn(v);
+    if (result?.error) {
+      setMsg({ tone: "error", text: result.error });
+    }
+  }
 
   async function save() {
     setBusy("save");
@@ -73,6 +81,10 @@ function ProviderCard({
       const data = await res.json().catch(() => ({}));
       if (data.keys) onChange(data);
       if (!res.ok) {
+        if (res.status === 401) {
+          setMsg({ tone: "error", text: "You are signed out. Sign in again." });
+          return;
+        }
         setMsg({ tone: "error", text: `Not saved. ${data.error || "The key test failed."}` });
         return;
       }
@@ -98,7 +110,6 @@ function ProviderCard({
     }
   }
 
-  const ok = working(state);
   return (
     <Card className={`flex flex-col gap-4 ${ok ? "border-ctp-green/40" : ""}`}>
       <div className="flex items-start justify-between gap-3">
@@ -114,6 +125,7 @@ function ProviderCard({
         </div>
         <div className="flex flex-wrap justify-end gap-1.5">
           {p.trainsOnPrompts && <Badge color="peach" size="sm">May train on prompts</Badge>}
+          {state?.saved && p.optIn && !geminiOptIn && <Badge color="peach" size="sm">Off until you tick the opt-in</Badge>}
           {ok && <Badge color="green" size="sm">Working</Badge>}
         </div>
       </div>
@@ -149,7 +161,7 @@ function ProviderCard({
 
           {p.optIn && (
             <div className="rounded-lg border border-ctp-peach/30 bg-ctp-peach/10 p-3">
-              <Checkbox id={`optin-${p.id}`} checked={geminiOptIn} onChange={(v) => onOptIn(v)}>
+              <Checkbox id={`optin-${p.id}`} checked={geminiOptIn} onChange={handleOptIn}>
                 I accept that Google may read my resume text to improve its products.
               </Checkbox>
               {blockedByOptIn && <p className="text-xs text-ctp-subtext0 mt-2 pl-7">Saving is off until you tick this.</p>}
@@ -219,14 +231,21 @@ export default function KeysPage() {
       .catch(() => setError("Could not load your keys. Reload the page to try again."));
   }, [router]);
 
-  async function setOptIn(v: boolean) {
-    const res = await fetch("/api/autopilot/keys", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ geminiOptIn: v }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (data.keys) setView(data);
+  async function setOptIn(v: boolean): Promise<{ error?: string } | undefined> {
+    try {
+      const res = await fetch("/api/autopilot/keys", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geminiOptIn: v }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.keys) setView(data);
+      if (!res.ok) {
+        return { error: data.error || "Could not update the opt-in. Try again." };
+      }
+    } catch {
+      return { error: "Could not update the opt-in. Check your connection." };
+    }
   }
 
   if (error) {
@@ -239,7 +258,7 @@ export default function KeysPage() {
   if (!view) return <Spinner />;
 
   const byId = new Map(view.keys.map((k) => [k.provider, k]));
-  const perDay = PROVIDERS.filter((p) => !p.keyless && working(byId.get(p.id))).reduce((sum, p) => sum + p.appsPerDay, 0);
+  const perDay = PROVIDERS.filter((p) => !p.keyless && working(byId.get(p.id)) && (!p.optIn || view.geminiOptIn)).reduce((sum, p) => sum + p.appsPerDay, 0);
   const pct = Math.min(100, (perDay / GOAL) * 100);
   const r = view.router;
 

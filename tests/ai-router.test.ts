@@ -446,13 +446,13 @@ test('routeChatWith: default cooldown is 60 s when no retry time is given', asyn
   const { impl } = fakeFetch({ 'a.example.com': { status: 429, body: { errors: [{ code: 3040 }] } } })
   await assert.rejects(
     routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow, cooldowns }, REQ),
-    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
   )
   assert.equal(cooldowns.get('u1:a'), fixedNow().getTime() + 60_000)
   // While cooling down there is nothing left to try.
   await assert.rejects(
     routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow, cooldowns }, REQ),
-    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
   )
 })
 
@@ -747,5 +747,168 @@ test('testKeyWith: errors are short, human, and never contain the key', async ()
     const { impl } = fakeFetch({ 'a.example.com': { status: 200, body: { nope: true } } })
     const r = await testKeyWith(impl, s)
     assert.equal(r.ok, false)
+  }
+})
+
+// ---------------------------------------------------------------------------
+// classifyFailure: body-only retry hint (bug 1)
+
+test('classifyFailure: 429 with try-again hint only in body is throttled', () => {
+  // No Retry-After header, body says "try again in 7.5s" (Groq style)
+  const body = 'Rate limit reached. Please try again in 7.5s.'
+  const r = classifyFailure(429, noHeaders, body)
+  assert.equal(r.kind, 'throttled')
+  assert.equal(r.retryAfterMs, 7500)
+})
+
+// ---------------------------------------------------------------------------
+// routeChatWith: 'busy' and 'key_rejected' outcomes (bugs 1 & 2)
+
+test('routeChatWith: all-throttled gives busy and does not mark exhausted', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null }), src('b', { strong: 'b-big', fast: null })]
+  const { store, log } = memStore()
+  const { impl } = fakeFetch({
+    'a.example.com': { status: 429, body: { error: { message: 'tokens per minute (TPM) exceeded' } } },
+    'b.example.com': { status: 429, body: { error: { message: 'tokens per minute (TPM) exceeded' } } },
+  })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
+  )
+  assert.deepEqual(log.exhausted, [], 'throttled sources must not be marked exhausted')
+})
+
+test('routeChatWith: throttled with short retry-after retries and succeeds', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null })]
+  const { store, log } = memStore()
+  const slept: number[] = []
+  const { impl, calls } = fakeFetch({
+    'a.example.com': [
+      { status: 429, body: { error: { message: 'tokens per minute (TPM)' } }, headers: { 'retry-after': '5' } },
+      { status: 200, body: okBody('retried ok') },
+    ],
+  })
+  const r = await routeChatWith(
+    { sources, store, fetchImpl: impl, now: fixedNow, sleep: (ms) => { slept.push(ms); return Promise.resolve() } },
+    REQ
+  )
+  assert.equal(r.text, 'retried ok')
+  assert.equal(calls.length, 2)
+  assert.equal(slept.length, 1)
+  assert.equal(slept[0], 5000)
+  assert.deepEqual(log.exhausted, [], 'throttled source must not be marked exhausted after retry')
+})
+
+test('routeChatWith: throttled with retry-after > 20s does not retry, gives busy', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null })]
+  const { store } = memStore()
+  const slept: number[] = []
+  const { impl, calls } = fakeFetch({
+    'a.example.com': { status: 429, body: { error: { message: 'rpm exceeded' } }, headers: { 'retry-after': '30' } },
+  })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow, sleep: (ms) => { slept.push(ms); return Promise.resolve() } }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
+  )
+  assert.equal(calls.length, 1, 'retry-after > 20 s: no retry attempt')
+  assert.equal(slept.length, 0)
+})
+
+test('routeChatWith: user-owned key auth failure gives key_rejected', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null })]
+  const { store, log } = memStore()
+  const { impl } = fakeFetch({ 'a.example.com': { status: 401, body: { error: { message: 'Invalid API Key' } } } })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'key_rejected'
+  )
+  assert.equal(log.notes.length, 1)
+  assert.equal(log.notes[0].ok, false)
+})
+
+test('routeChatWith: shared source auth failure is all_exhausted not key_rejected', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null }, { owner: SHARED_OWNER })]
+  const { store } = memStore()
+  const { impl } = fakeFetch({ 'a.example.com': { status: 401 } })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+  )
+})
+
+test('routeChatWith: mixed auth and daily quota gives all_exhausted not key_rejected', async () => {
+  // user-owned auth fail + shared daily quota → all_exhausted
+  const userSrc = src('a', { strong: 'a-big', fast: null })
+  const sharedSrc = src('b', { strong: 'b-big', fast: null }, { owner: SHARED_OWNER })
+  const sources = [userSrc, sharedSrc]
+  const { store } = memStore()
+  const { impl } = fakeFetch({
+    'a.example.com': { status: 401 },
+    'b.example.com': { status: 402, body: {} },
+  })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+  )
+})
+
+// ---------------------------------------------------------------------------
+// New private address ranges (bug 5)
+
+test('isPrivateAddress: 198.18.0.0/15 benchmark range', () => {
+  assert.equal(isPrivateAddress('198.18.0.0'), true)
+  assert.equal(isPrivateAddress('198.18.0.1'), true)
+  assert.equal(isPrivateAddress('198.19.255.255'), true)
+  assert.equal(isPrivateAddress('198.17.255.255'), false)
+  assert.equal(isPrivateAddress('198.20.0.0'), false)
+})
+
+test('isPrivateAddress: 192.0.0.0/24 IANA special', () => {
+  assert.equal(isPrivateAddress('192.0.0.0'), true)
+  assert.equal(isPrivateAddress('192.0.0.170'), true)
+  assert.equal(isPrivateAddress('192.0.0.255'), true)
+  assert.equal(isPrivateAddress('192.0.1.0'), false)
+})
+
+test('isPrivateAddress: 2002::/16 6to4 with private embedded IPv4', () => {
+  // 2002:a9fe:a9fe::1 = 6to4 of 169.254.169.254 (link-local → private)
+  assert.equal(isPrivateAddress('2002:a9fe:a9fe::1'), true, '6to4 link-local')
+  // 2002:c0a8:0101:: = 6to4 of 192.168.1.1 (private)
+  assert.equal(isPrivateAddress('2002:c0a8:0101::'), true, '6to4 private 192.168.x.x')
+  // 2002:8080:8080:: = 6to4 of 128.128.128.128 (public → not private)
+  assert.equal(isPrivateAddress('2002:8080:8080::'), false, '6to4 public')
+})
+
+test('isPrivateAddress: 64:ff9b::/96 NAT64 with private embedded IPv4', () => {
+  // 64:ff9b::a9fe:a9fe = NAT64 of 169.254.169.254 (link-local → private)
+  assert.equal(isPrivateAddress('64:ff9b::a9fe:a9fe'), true, 'NAT64 link-local')
+  // 64:ff9b::808:808 = NAT64 of 8.8.8.8 (public → not private)
+  assert.equal(isPrivateAddress('64:ff9b::808:808'), false, 'NAT64 public')
+})
+
+test('isPrivateAddress: 64:ff9b:1::/48 NAT64 variant', () => {
+  // 64:ff9b:1::a9fe:a9fe = NAT64 /48 of 169.254.169.254
+  assert.equal(isPrivateAddress('64:ff9b:1::a9fe:a9fe'), true, 'NAT64/48 link-local')
+  // 64:ff9b:1::808:808 = NAT64 /48 of 8.8.8.8
+  assert.equal(isPrivateAddress('64:ff9b:1::808:808'), false, 'NAT64/48 public')
+})
+
+test('isPrivateAddress: 2001:0000::/32 Teredo', () => {
+  assert.equal(isPrivateAddress('2001::1'), true, 'Teredo 2001:0000::1')
+  assert.equal(isPrivateAddress('2001:0:a9fe:a9fe::1'), true, 'Teredo 2001:0000:...')
+  // 2001:4860::  g[1] = 0x4860 ≠ 0 → NOT Teredo → not blocked by this check
+  assert.equal(isPrivateAddress('2001:4860:4860::8888'), false, 'Google DNS is not Teredo')
+})
+
+test('validateCustomBaseUrl: rejects new IANA special ranges', () => {
+  const shouldBePrivate = [
+    'https://[64:ff9b::a9fe:a9fe]/v1',
+    'https://[2002:a9fe:a9fe::1]/v1',
+    'https://198.18.0.1/v1',
+    'https://192.0.0.170/v1',
+  ]
+  for (const url of shouldBePrivate) {
+    const r = validateCustomBaseUrl(url)
+    assert.equal(r.ok, false, `expected ${url} to be rejected as private`)
   }
 })
