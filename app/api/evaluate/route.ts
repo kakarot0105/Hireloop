@@ -12,6 +12,7 @@ import {
 } from "@/lib/usage";
 import Groq from "groq-sdk";
 import { groqRequest } from "@/lib/groq-model";
+import { aiErrorView } from "@/lib/ai-errors";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -258,9 +259,7 @@ Return ONLY valid JSON with this structure:
     });
   } catch (error) {
     console.error("Evaluation error:", error);
-    return NextResponse.json(
-      { error: "Failed to evaluate job", details: error instanceof Error ? error.message : "Unknown error" },
-      { status: 500 }
-    );
+    const view = aiErrorView(error, "Failed to evaluate job");
+    return NextResponse.json({ error: view.message }, { status: view.status });
   }
 }
