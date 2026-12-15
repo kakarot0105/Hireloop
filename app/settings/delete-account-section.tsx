@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Button, Card, Label } from "@/components/ui";
+import { Button, Input, Label, Notice } from "@/components/ui";
+import { BusyRing, IconTile, INSET, LABEL, TEXT_LINK } from "@/components/settings-kit";
 
 const WORD = "DELETE";
 
@@ -36,26 +37,39 @@ export function DeleteAccountSection() {
   }
 
   return (
-    <Card className="mt-6 !p-6 border-ctp-red/50">
-      <section aria-labelledby="delete-account-title">
-        <h2 id="delete-account-title" className="text-lg font-semibold text-ctp-red">
-          Delete my account
-        </h2>
-        <p className="text-sm text-ctp-subtext0 mt-2">
+    <section
+      aria-labelledby="delete-account-title"
+      className={`overflow-hidden rounded-xl border border-ctp-red/45 bg-ctp-mantle ${INSET}`}
+    >
+      <div className="p-5 sm:p-6">
+        <div className="flex items-center gap-3">
+          <IconTile name="trash" tone="red" />
+          <div>
+            <p className={LABEL}>Danger zone</p>
+            <h2 id="delete-account-title" className="font-display text-lg font-semibold tracking-tight text-ctp-red">
+              Delete my account
+            </h2>
+          </div>
+        </div>
+        <p className="mt-4 text-sm leading-relaxed text-ctp-subtext0">
           This deletes your account and everything Hireloop keeps about you: your resume and preferences, form answers,
           saved jobs, applications with their tailored resumes, PDFs and screenshots, saved AI keys and settings. It
           happens at once and cannot be undone. Applications already sent to employers stay with them.
         </p>
-        <p className="text-sm text-ctp-subtext0 mt-2">
+        <p className="mt-2 text-sm leading-relaxed text-ctp-subtext0">
           See the{" "}
-          <Link href="/privacy" className="text-ctp-mauve hover:underline">
+          <Link href="/privacy" className={TEXT_LINK}>
             privacy page
           </Link>{" "}
           for what is stored.
         </p>
-        <div className="mt-4 max-w-xs">
-          <Label htmlFor="delete-confirm">Type {WORD} to confirm</Label>
-          <input
+      </div>
+      <div className="border-t border-ctp-red/25 bg-ctp-red/[0.04] p-5 sm:p-6">
+        <Label htmlFor="delete-confirm">
+          Type <span className="font-mono font-semibold tracking-[0.08em] text-ctp-red">{WORD}</span> to confirm
+        </Label>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Input
             id="delete-confirm"
             type="text"
             autoComplete="off"
@@ -64,18 +78,24 @@ export function DeleteAccountSection() {
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             disabled={deleting}
-            className="w-full px-3 py-2 rounded-lg bg-ctp-surface0 border border-ctp-surface1 text-ctp-text focus:outline-none focus:ring-2 focus:ring-ctp-red/50 disabled:opacity-50"
+            className="font-mono tracking-[0.08em] focus:!border-ctp-red focus:!ring-ctp-red/50 disabled:opacity-50 sm:max-w-[240px]"
           />
+          <Button
+            variant="danger"
+            className="w-full whitespace-nowrap sm:w-auto"
+            onClick={handleDelete}
+            disabled={typed !== WORD || deleting}
+          >
+            {deleting && <BusyRing />}
+            {deleting ? "Deleting..." : "Delete my account and data"}
+          </Button>
         </div>
         {error && (
-          <p role="alert" className="text-sm text-ctp-red mt-3">
+          <Notice tone="error" className="mt-3">
             {error}
-          </p>
+          </Notice>
         )}
-        <Button variant="danger" className="mt-4" onClick={handleDelete} disabled={typed !== WORD || deleting}>
-          {deleting ? "Deleting..." : "Delete my account and data"}
-        </Button>
-      </section>
-    </Card>
+      </div>
+    </section>
   );
 }
