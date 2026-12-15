@@ -345,6 +345,9 @@ export function buildSources(input: {
     if (ownerPool) {
       for (const p of providers) {
         if (p.optIn && !ownerPool.geminiOptIn) continue
+        // A custom address typed by the owner is never lent to other users: their
+        // resumes must only go to the named providers listed on the privacy page.
+        if (p.keyFormat === 'custom') continue
         const key = ownerPool.keys.find((k) => k.provider === p.id)
         if (!key) continue
         const s = sourceForKey(p, ownerPool.ownerId, key)

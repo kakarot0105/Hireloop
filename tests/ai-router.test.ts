@@ -350,6 +350,19 @@ test('buildSources: skips providers without server or owner key and malformed ow
   assert.deepEqual(ids(ownerWithBadAndGood), ['owner-1:cerebras', `${SHARED_OWNER}:llm7`])
 })
 
+test('buildSources: owner custom address is never lent to other users', () => {
+  const sources = build([], 0, GROQ_ENV, false, {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'custom', apiKey: 'owner-custom', baseUrl: 'https://llm.example.com/v1', model: 'm' },
+      { provider: 'cerebras', apiKey: 'owner-cb', baseUrl: null, model: null },
+    ],
+  })
+  assert.deepEqual(ids(sources), ['owner-1:cerebras', `${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
+  assert.ok(sources.every((s) => !s.userSupplied))
+})
+
 test('routeChatWith: shared pool rotates through owner keys, then server Groq, then LLM7 last', async () => {
   const ownerPool = {
     ownerId: 'owner-1',
