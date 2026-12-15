@@ -183,6 +183,55 @@ export const PROVIDERS: ProviderInfo[] = [
       'docs 2026-12-14: free-plan eligibility of the 70B fp8-fast model not confirmed. 429 code 3036 = daily allowance used, 3040 = temporary capacity, 403 code 5035 = model needs the paid plan.',
   },
   {
+    id: 'cerebras',
+    name: 'Cerebras',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    models: { strong: 'gpt-oss-120b', fast: 'qwen-3.8-27b' },
+    tier: ['strong', 'fast'],
+    signupUrl: 'https://cloud.cerebras.ai',
+    steps: [
+      'Sign in at cloud.cerebras.ai.',
+      'Open API Keys and generate a new API key.',
+      'Copy the key and paste it here.',
+    ],
+    dailyRequests: 0,
+    dailyTokens: 1000000,
+    // 1,000,000 / 7,000 = 142.8 -> 142
+    appsPerDay: 142,
+    keyless: false,
+    trainsOnPrompts: false,
+    optIn: false,
+    keyFormat: 'bearer',
+    note:
+      'Free trial tier: up to 1,000,000 tokens a day (5 requests a minute on the large model); may require adding a payment method for trial credits. Cerebras privacy policy says inference inputs and outputs are not retained.',
+    verified:
+      'docs 2026-12-14: base URL (api.cerebras.ai/v1), Shared Inference models (gpt-oss-120b, qwen-3.8-27b), 1M TPD / 5 RPM Free Trial limits, and non-retention privacy policy from cerebras.ai.',
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral',
+    baseUrl: 'https://api.mistral.ai/v1',
+    models: { strong: 'mistral-large-latest', fast: 'mistral-small-latest' },
+    tier: ['strong', 'fast'],
+    signupUrl: 'https://console.mistral.ai/api-keys',
+    steps: [
+      'Sign in at console.mistral.ai and select your plan under Billing.',
+      'Open API Keys and click New key.',
+      'Copy the key and paste it here.',
+    ],
+    dailyRequests: 0,
+    dailyTokens: 0,
+    appsPerDay: 0,
+    keyless: false,
+    trainsOnPrompts: true,
+    optIn: false,
+    keyFormat: 'bearer',
+    note:
+      'Free/Experiment tier limits are not published (typically ~1 request a second; newer accounts in Free mode may need billing/plan setup for API calls). Mistral may train on free-tier prompts unless opted out in account settings.',
+    verified:
+      'docs 2026-12-14: base URL (api.mistral.ai/v1), -latest model aliases, and free-tier training policy from docs.mistral.ai and legal.mistral.ai; daily limits unpublished and current Free mode accounts may return 402 without plan setup.',
+  },
+  {
     id: 'llm7',
     name: 'LLM7 (keyless)',
     baseUrl: 'https://api.llm7.io/v1',

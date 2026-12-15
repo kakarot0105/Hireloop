@@ -342,8 +342,27 @@ test('providers table: appsPerDay follows the formula where limits are published
   }
   assert.equal(PROVIDERS.find((p) => p.id === 'groq')!.appsPerDay, 28)
   assert.equal(PROVIDERS.find((p) => p.id === 'openrouter')!.appsPerDay, 25)
+  assert.equal(PROVIDERS.find((p) => p.id === 'cerebras')!.appsPerDay, 142)
+  assert.equal(PROVIDERS.find((p) => p.id === 'cerebras')!.trainsOnPrompts, false)
+  assert.equal(PROVIDERS.find((p) => p.id === 'mistral')!.appsPerDay, 0)
+  assert.equal(PROVIDERS.find((p) => p.id === 'mistral')!.trainsOnPrompts, true)
   assert.equal(PROVIDERS.find((p) => p.id === 'gemini')!.optIn, true)
   assert.equal(PROVIDERS.some((p) => p.id === 'kilo'), false)
+
+  const overridden = applyEnvOverrides(PROVIDERS, {
+    AI_BASEURL_CEREBRAS: 'https://proxy.example.com/cerebras/v1/',
+    AI_MODEL_STRONG_CEREBRAS: 'cb-strong',
+    AI_MODEL_FAST_CEREBRAS: 'cb-fast',
+    AI_BASEURL_MISTRAL: 'https://proxy.example.com/mistral/v1/',
+    AI_MODEL_STRONG_MISTRAL: 'ms-strong',
+    AI_MODEL_FAST_MISTRAL: 'ms-fast',
+  })
+  const cb = overridden.find((p) => p.id === 'cerebras')!
+  assert.equal(cb.baseUrl, 'https://proxy.example.com/cerebras/v1')
+  assert.deepEqual(cb.models, { strong: 'cb-strong', fast: 'cb-fast' })
+  const ms = overridden.find((p) => p.id === 'mistral')!
+  assert.equal(ms.baseUrl, 'https://proxy.example.com/mistral/v1')
+  assert.deepEqual(ms.models, { strong: 'ms-strong', fast: 'ms-fast' })
 })
 
 // ---------------------------------------------------------------------------
