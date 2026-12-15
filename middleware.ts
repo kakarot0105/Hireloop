@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const PUBLIC_ROUTES = ["/", "/login", "/register"];
+const PUBLIC_ROUTES = ["/", "/login", "/register", "/privacy", "/forgot-password", "/reset-password"];
 const PUBLIC_PREFIXES = ["/api/auth", "/_next", "/favicon"];
 
 export async function middleware(request: NextRequest) {
@@ -27,7 +27,10 @@ export async function middleware(request: NextRequest) {
     request.cookies.get("__session")?.value;
 
   if (!sessionToken) {
-    return NextResponse.redirect(new URL("/login", request.url));
+    // Remember the page so sign-in can return to it; /login checks it is a same-site path.
+    const login = new URL("/login", request.url);
+    login.searchParams.set("next", pathname + request.nextUrl.search);
+    return NextResponse.redirect(login);
   }
 
   return NextResponse.next();

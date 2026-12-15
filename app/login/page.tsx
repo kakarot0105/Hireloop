@@ -1,22 +1,42 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
+import { encodeNext, safeNextPath } from '@/lib/safe-next'
+import { Label } from '@/components/ui'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+
+// Sign-in lands on /auth/continue, which picks ?next, /onboarding or /dashboard.
+function continueUrl(next: string | null): string {
+  return next ? `/auth/continue?next=${encodeNext(next)}` : '/auth/continue'
+}
 
 export default function LoginPage() {
   const router = useRouter()
+  const { data: session, isPending } = authClient.useSession()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [isLogin, setIsLogin] = useState(true)
   const [name, setName] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [next, setNext] = useState<string | null>(null)
+
+  useEffect(() => {
+    setNext(safeNextPath(new URLSearchParams(window.location.search).get('next')))
+  }, [])
+
+  // Already signed in: nothing to do here. Skipped while a sign-in we started is finishing.
+  useEffect(() => {
+    if (!isPending && session?.user && !loading) router.replace(next || '/dashboard')
+  }, [isPending, session, loading, next, router])
 
   const handleOAuth = async (provider: 'github' | 'google') => {
     setLoading(true)
     setError('')
+    const callbackURL = continueUrl(next)
     try {
-      const result = await authClient.signIn.social({ provider, callbackURL: '/dashboard' })
+      const result = await authClient.signIn.social({ provider, callbackURL, newUserCallbackURL: '/onboarding' })
       if (result?.error) {
         console.error('OAuth error:', result.error)
         setError(result.error.message || 'OAuth sign-in failed')
@@ -24,7 +44,7 @@ export default function LoginPage() {
       }
     } catch (err) {
       console.error('OAuth failed:', err)
-      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=/dashboard`
+      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=${encodeURIComponent(callbackURL)}&newUserCallbackURL=%2Fonboarding`
     }
   }
 
@@ -34,22 +54,22 @@ export default function LoginPage() {
     setError('')
     try {
       if (isLogin) {
-        const res = await authClient.signIn.email({ email, password, callbackURL: '/dashboard' })
+        const res = await authClient.signIn.email({ email, password })
         if (res.error) {
           setError(res.error.message || 'Sign in failed')
           setLoading(false)
           return
         }
+        window.location.assign(continueUrl(next))
       } else {
-        const res = await authClient.signUp.email({ email, password, name, callbackURL: '/dashboard' })
+        const res = await authClient.signUp.email({ email, password, name, callbackURL: '/onboarding' })
         if (res.error) {
           setError(res.error.message || 'Sign up failed')
           setLoading(false)
           return
         }
+        window.location.assign('/onboarding')
       }
-      router.push('/dashboard')
-      router.refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed')
       setLoading(false)
@@ -77,32 +97,55 @@ export default function LoginPage() {
 
         <div className="flex items-center gap-3">
           <div className="flex-1 border-t border-gray-700"/>
-          <span className="text-gray-500 text-sm">or</span>
+          <span className="text-ctp-subtext0 text-sm">or</span>
           <div className="flex-1 border-t border-gray-700"/>
         </div>
 
         <form onSubmit={handleEmailAuth} className="space-y-3">
           {!isLogin && (
-            <input type="text" placeholder="Full name" value={name} onChange={e=>setName(e.target.value)} required
-              className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500"/>
+            <div>
+              <Label htmlFor="login-name">Full name</Label>
+              <input id="login-name" type="text" autoComplete="name" value={name} onChange={e=>setName(e.target.value)} required
+                className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500"/>
+            </div>
           )}
-          <input type="email" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)} required
-            className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500"/>
-          <input type="password" placeholder="Password" value={password} onChange={e=>setPassword(e.target.value)} required
-            className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500"/>
-          {error && <p className="text-red-400 text-sm text-center">{error}</p>}
+          <div>
+            <Label htmlFor="login-email">Email</Label>
+            <input id="login-email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required
+              className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500"/>
+          </div>
+          <div>
+            <div className="flex items-baseline justify-between gap-3">
+              <Label htmlFor="login-password">Password</Label>
+              {isLogin && (
+                <Link href="/forgot-password" className="text-sm text-purple-400 hover:underline">
+                  Forgot password?
+                </Link>
+              )}
+            </div>
+            <input id="login-password" type="password" autoComplete={isLogin ? 'current-password' : 'new-password'}
+              value={password} onChange={e=>setPassword(e.target.value)} required minLength={isLogin ? undefined : 8}
+              className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500"/>
+          </div>
+          {error && <p role="alert" className="text-red-400 text-sm text-center">{error}</p>}
           <button type="submit" disabled={loading}
             className="w-full py-3 rounded-xl bg-purple-600 text-white font-semibold hover:bg-purple-700 transition">
             {loading ? 'Please wait...' : isLogin ? 'Sign In' : 'Create Account'}
           </button>
         </form>
 
-        <p className="text-center text-gray-500 text-sm">
+        <p className="text-center text-ctp-subtext0 text-sm">
           {isLogin ? "Don't have an account? " : "Already have an account? "}
-          <button onClick={() => { setIsLogin(!isLogin); setError('') }} className="text-purple-400 hover:underline">
+          <button type="button" onClick={() => { setIsLogin(!isLogin); setError('') }} className="text-purple-400 hover:underline">
             {isLogin ? 'Sign up' : 'Sign in'}
           </button>
         </p>
+        {!isLogin && (
+          <p className="text-center text-ctp-subtext0 text-sm">
+            See what Hireloop keeps about you in the{' '}
+            <Link href="/privacy" className="text-purple-400 hover:underline">privacy page</Link>.
+          </p>
+        )}
       </div>
     </div>
   )
