@@ -59,8 +59,8 @@ interface RunSummary {
 }
 
 const SKIP_REASONS: Record<string, string> = {
-  disabled: "Autopilot is off. Turn it on first.",
-  no_consent: "Autopilot needs your consent first.",
+  disabled: "Run Hireloop is off. Turn it on first.",
+  no_consent: "Hireloop needs your consent first.",
   locked: "A run is already going. Try again in a few minutes.",
   no_resume: "Add your resume first.",
   no_role: "Add a target role first.",
@@ -342,7 +342,7 @@ export default function AutopilotPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold">Autopilot</h1>
+            <h1 className="text-2xl font-bold">Run Hireloop</h1>
             {data?.dryRun && <Badge color="yellow">Dry run</Badge>}
           </div>
           <p className="text-ctp-subtext0 mt-1">
@@ -355,7 +355,7 @@ export default function AutopilotPage() {
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2 rounded-lg border border-ctp-surface1 bg-ctp-surface0 px-3 py-1.5">
               <span className="text-sm">{data.enabled ? "On" : "Off"}</span>
-              <Switch checked={data.enabled} onChange={toggle} disabled={toggling} label="Autopilot on or off" />
+              <Switch checked={data.enabled} onChange={toggle} disabled={toggling} label="Run Hireloop on or off" />
             </div>
             <Button onClick={runNow} disabled={running || !data.enabled}>
               {running ? "Running..." : "Run now"}
@@ -374,7 +374,7 @@ export default function AutopilotPage() {
         {error && <Notice tone="error">{error}</Notice>}
         {data && !data.onboarded && (
           <Notice tone="warn">
-            Autopilot is not set up yet.{" "}
+            Run Hireloop is not set up yet.{" "}
             <Link href="/onboarding" className="underline">
               Finish setup
             </Link>{" "}
@@ -383,7 +383,7 @@ export default function AutopilotPage() {
         )}
         {data?.router.needsKeys && (
           <Notice tone="warn">
-            Your two free applications are used. Autopilot is paused until you{" "}
+            Your two free applications are used. Hireloop is paused until you{" "}
             <Link href="/autopilot/keys" className="underline font-medium">
               add a free AI key
             </Link>
@@ -483,8 +483,8 @@ export default function AutopilotPage() {
                 <p className="text-ctp-subtext0">
                   {data.isToday
                     ? data.enabled
-                      ? "Nothing yet today. Autopilot checks for new jobs every 15 minutes."
-                      : "Nothing yet today. Turn Autopilot on to start."
+                      ? "Nothing yet today. Hireloop checks for new jobs every 15 minutes."
+                      : "Nothing yet today. Turn on Run Hireloop to start."
                     : "Nothing happened on this day."}
                 </p>
               </Card>

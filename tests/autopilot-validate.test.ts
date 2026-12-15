@@ -94,7 +94,7 @@ test('sanitizeAnswers keeps known keys only, with caps', () => {
 test('planConsent: enabling needs consent, withdrawing turns off', () => {
   assert.deepEqual(planConsent({ enabled: true }, false), {
     ok: false,
-    error: 'Give consent in onboarding before turning Autopilot on.',
+    error: 'Give consent in onboarding before turning on Run Hireloop.',
   })
   assert.deepEqual(planConsent({ enabled: true }, true), { ok: true, consent: 'keep', enabled: true })
   assert.deepEqual(planConsent({ enabled: true, consent: true }, false), { ok: true, consent: 'set', enabled: true })

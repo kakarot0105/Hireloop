@@ -8,7 +8,7 @@ const STEPS = [
   },
   {
     title: "It finds and tailors",
-    desc: "Autopilot finds matching jobs on company career pages and tailors a truthful resume for each one.",
+    desc: "Hireloop finds matching jobs on company career pages and tailors a truthful resume for each one.",
   },
   {
     title: "It applies and reports back",
@@ -63,7 +63,7 @@ export default function LandingPage() {
               Applies for you.
             </h1>
             <p className="mt-6 max-w-[34rem] text-lg leading-relaxed text-ctp-subtext0">
-              Autopilot finds jobs on company career pages, tailors and ATS-checks your resume for each one,
+              Hireloop finds jobs on company career pages, tailors and ATS-checks your resume for each one,
               sends the application, and emails you a summary every day.
             </p>
             <div className="mt-9 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-5">
@@ -71,7 +71,7 @@ export default function LandingPage() {
                 href="/register"
                 className={`inline-flex items-center justify-center rounded-xl bg-ctp-mauve px-8 py-4 text-lg font-semibold text-ctp-base shadow-[0_10px_40px_-10px_rgba(203,166,247,0.65)] transition-colors hover:bg-ctp-lavender ${focus}`}
               >
-                Start Autopilot
+                Run Hireloop
               </Link>
               <p className="text-sm text-ctp-subtext0">Free. No card needed.</p>
             </div>
@@ -130,7 +130,7 @@ export default function LandingPage() {
               </div>
             </dl>
             <p className="mt-6 max-w-xl text-sm leading-relaxed text-ctp-subtext0">
-              Free keys have daily limits, so how many applications Autopilot can send each day depends on the keys
+              Free keys have daily limits, so how many applications Hireloop can send each day depends on the keys
               you add.
             </p>
           </div>
@@ -143,7 +143,7 @@ export default function LandingPage() {
           What it will and will not do
         </h2>
         <p className="mt-4 max-w-xl text-lg leading-relaxed text-ctp-subtext0">
-          Autopilot applies in your name, so it works inside limits you can see.
+          Hireloop applies in your name, so it works inside limits you can see.
         </p>
         <ul className="mt-12 grid gap-x-12 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
           {GUARDRAILS.map(([title, desc]) => (

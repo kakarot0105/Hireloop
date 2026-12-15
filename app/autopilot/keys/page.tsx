@@ -246,11 +246,11 @@ export default function KeysPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <Link href="/autopilot" className="text-sm text-ctp-subtext0 hover:text-ctp-text">
-        Back to Autopilot
+        Back to Run Hireloop
       </Link>
       <h1 className="text-2xl font-bold mt-2">AI keys</h1>
       <p className="text-ctp-subtext0 mt-1 max-w-2xl">
-        Autopilot uses free AI services to tailor your resume. Each key is tested before it is saved, stored encrypted, and never
+        Hireloop uses free AI services to tailor your resume. Each key is tested before it is saved, stored encrypted, and never
         shown again.
       </p>
 
@@ -285,7 +285,7 @@ export default function KeysPage() {
 
       {r.needsKeys && (
         <div className="mt-4">
-          <Notice tone="warn">Your two free applications are used. Autopilot is paused until you add a working key below.</Notice>
+          <Notice tone="warn">Your two free applications are used. Hireloop is paused until you add a working key below.</Notice>
         </div>
       )}
 

@@ -235,7 +235,7 @@ export default function OnboardingPage() {
 
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
-      <h1 className="text-2xl font-bold">Set up Autopilot</h1>
+      <h1 className="text-2xl font-bold">Set up Hireloop</h1>
       <p className="text-ctp-subtext0 mt-1">Four short steps. You can change all of this later.</p>
 
       {/* Progress */}
@@ -278,7 +278,7 @@ export default function OnboardingPage() {
         <Card>
           <h2 className="text-lg font-semibold">Your resume</h2>
           <p className="text-sm text-ctp-subtext0 mt-1 mb-4">
-            Autopilot rewords and reorders it for each job. It never adds skills you do not have.
+            Hireloop rewords and reorders it for each job. It never adds skills you do not have.
           </p>
           <label
             htmlFor="resume-file"
@@ -336,7 +336,7 @@ export default function OnboardingPage() {
         <Card className="space-y-5">
           <div>
             <h2 className="text-lg font-semibold">Jobs you want</h2>
-            <p className="text-sm text-ctp-subtext0 mt-1">Autopilot only applies to jobs that match these.</p>
+            <p className="text-sm text-ctp-subtext0 mt-1">Hireloop only applies to jobs that match these.</p>
           </div>
           <div>
             <Label htmlFor="role">Target role</Label>
@@ -456,7 +456,7 @@ export default function OnboardingPage() {
       {step === 4 && (
         <div className="space-y-5">
           <Card>
-            <h2 className="text-lg font-semibold">What Autopilot does</h2>
+            <h2 className="text-lg font-semibold">What Hireloop does for you</h2>
             <ul className="mt-3 space-y-2 text-sm text-ctp-subtext0 list-disc pl-5">
               <li>Reads open jobs on company career pages (Greenhouse, Lever and Ashby) and picks ones that match you.</li>
               <li>Tailors your resume for each job and checks it scores well with applicant tracking systems.</li>
@@ -501,17 +501,17 @@ export default function OnboardingPage() {
               <Label htmlFor="blocklist">Never apply to these companies</Label>
               <Textarea id="blocklist" rows={4} value={blocklist} onChange={(e) => setBlocklist(e.target.value)} placeholder={"One company per line"} />
             </div>
-            <p className="text-xs text-ctp-overlay0">Autopilot also applies to each company at most once every 30 days.</p>
+            <p className="text-xs text-ctp-overlay0">Hireloop also applies to each company at most once every 30 days.</p>
           </Card>
 
           <Card>
             <Checkbox id="consent" checked={consent} onChange={setConsent}>
-              I want Autopilot to apply to jobs for me, using my resume and the answers above, within these limits. I can turn it
+              I want Hireloop to apply to jobs for me, using my resume and the answers above, within these limits. I can turn it
               off at any time.
             </Checkbox>
             {!consent && (
               <p className="text-xs text-ctp-overlay0 mt-3 pl-7">
-                Without this, your settings are saved and Autopilot stays off.
+                Without this, your settings are saved and Run Hireloop stays off.
               </p>
             )}
           </Card>
