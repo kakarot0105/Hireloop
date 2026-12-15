@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { PROVIDERS } from '@/lib/ai-providers'
-import { deleteUserKey, getRouterState, listKeyStatus, saveUserKey } from '@/lib/ai-router-db'
+import { deleteUserKey, getRouterState, isOwnerEmail, listKeyStatus, saveUserKey } from '@/lib/ai-router-db'
 import { splitCloudflareKey, validateCustomBaseUrl } from '@/lib/ai-router'
 import { sessionUser } from '@/lib/autopilot-api'
 import { allowRequest } from '@/lib/autopilot-validate'
@@ -13,11 +13,11 @@ const SAVE_LIMIT = 10
 const SAVE_WINDOW_MS = 10 * 60 * 1000
 const saveHits = new Map<string, number[]>()
 
-async function view(userId: string) {
+async function view(user: { id: string; email?: string | null }) {
   const [status, router, opt] = await Promise.all([
-    listKeyStatus(userId),
-    getRouterState(userId),
-    getPool().query('SELECT gemini_opt_in FROM autopilot_settings WHERE user_id = $1', [userId]),
+    listKeyStatus(user.id),
+    getRouterState(user.id),
+    getPool().query('SELECT gemini_opt_in FROM autopilot_settings WHERE user_id = $1', [user.id]),
   ])
   // Only the fields below leave the server; the key itself never does.
   return {
@@ -29,13 +29,14 @@ async function view(userId: string) {
     })),
     router,
     geminiOptIn: opt.rows[0]?.gemini_opt_in === true,
+    isOwner: isOwnerEmail(user.email),
   }
 }
 
 export async function GET() {
   const user = await sessionUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  return NextResponse.json(await view(user.id))
+  return NextResponse.json(await view(user))
 }
 
 export async function POST(req: NextRequest) {
@@ -89,9 +90,9 @@ export async function POST(req: NextRequest) {
     const friendlyError = /^HTTP (4\d\d)/.test(rawError)
       ? `The provider rejected this key (${rawError.match(/^HTTP (4\d\d)/)![1]}). Check you copied all of it.`
       : rawError
-    return NextResponse.json({ error: friendlyError, ...(await view(user.id)) }, { status: 400 })
+    return NextResponse.json({ error: friendlyError, ...(await view(user)) }, { status: 400 })
   }
-  return NextResponse.json({ ok: true, ...(await view(user.id)) })
+  return NextResponse.json({ ok: true, ...(await view(user)) })
 }
 
 export async function DELETE(req: NextRequest) {
@@ -102,7 +103,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: 'Unknown provider.' }, { status: 400 })
   }
   const removed = await deleteUserKey(user.id, provider)
-  return NextResponse.json({ ok: true, removed, ...(await view(user.id)) })
+  return NextResponse.json({ ok: true, removed, ...(await view(user)) })
 }
 
 // { geminiOptIn: boolean }
@@ -124,5 +125,5 @@ export async function PUT(req: NextRequest) {
      ON CONFLICT (user_id) DO UPDATE SET gemini_opt_in = EXCLUDED.gemini_opt_in, updated_at = now()`,
     [user.id, optIn],
   )
-  return NextResponse.json({ ok: true, ...(await view(user.id)) })
+  return NextResponse.json({ ok: true, ...(await view(user)) })
 }

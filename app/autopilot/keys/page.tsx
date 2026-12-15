@@ -26,6 +26,7 @@ interface KeysView {
   keys: KeyState[];
   router: RouterState;
   geminiOptIn: boolean;
+  isOwner?: boolean;
 }
 
 const GOAL = 100;
@@ -272,6 +273,11 @@ export default function KeysPage() {
         Hireloop uses free AI services to tailor your resume. Each key is tested before it is saved, stored encrypted, and never
         shown again.
       </p>
+      {view.isOwner && (
+        <p className="text-sm text-ctp-subtext0 mt-2 max-w-2xl">
+          Your keys are also used for testers who have not added their own.
+        </p>
+      )}
 
       <Card className="mt-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">

@@ -15,6 +15,10 @@ function isFile(candidate) {
 }
 
 export async function resolve(specifier, context, nextResolve) {
+  if (specifier === 'next/server' || specifier === 'next/headers') {
+    return nextResolve(`${specifier}.js`, context)
+  }
+
   const parent = context.parentURL || ''
   const fromProject = parent.startsWith('file:') && !parent.includes('/node_modules/')
   let target = null
