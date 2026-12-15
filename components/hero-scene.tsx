@@ -34,6 +34,20 @@ const LEN_B = [0.7, 0.94, 0.6, 0.88, 0.66, 0.84];
 const FAN = 7, LOOP = 11;
 const EDGE = "linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent)";
 
+// Canvas text uses the page's loaded fonts (next/font sets these variables in
+// app/layout.tsx); the system stack stays as the fallback.
+const FALLBACK = "ui-sans-serif,system-ui,sans-serif";
+type Fonts = { display: string; mono: string };
+const SYSTEM_FONTS: Fonts = { display: FALLBACK, mono: FALLBACK };
+function readFonts(): Fonts {
+  const cs = getComputedStyle(document.body || document.documentElement);
+  const pick = (name: string) => {
+    const v = cs.getPropertyValue(name).trim();
+    return v ? `${v},${FALLBACK}` : FALLBACK;
+  };
+  return { display: pick("--font-display"), mono: pick("--font-mono") };
+}
+
 const clamp = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (v: number) => ((v = clamp(v)), v * v * (3 - 2 * v));
 const pz = (x: number) => 0.55 * Math.sin(x * 0.55);
@@ -53,7 +67,7 @@ function cardX(t: number) {
 }
 
 function render(g: CanvasRenderingContext2D, W: number, H: number, t: number, secs: number,
-  yaw: number, pitch: number, sc: number, still: boolean) {
+  yaw: number, pitch: number, sc: number, still: boolean, fonts: Fonts) {
   const D = 11 + sc * 3.5, f = Math.min(W * (W < 500 ? 1 : 1.05), H * 2.1);
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const P = (x: number, y: number, z: number): P3 => {
@@ -139,7 +153,7 @@ function render(g: CanvasRenderingContext2D, W: number, H: number, t: number, se
     g.lineWidth = 1.5;
     g.stroke();
     const lp = P(sx, 0, z - 1.25);
-    g.font = `600 ${fs}px ui-sans-serif,system-ui,sans-serif`;
+    g.font = `600 ${fs}px ${fonts.display}`;
     g.textAlign = "center";
     g.fillStyle = rgba(on > 0.3 ? c : SUB, 0.6 + 0.4 * Math.max(on, done[i] * 0.4));
     g.fillText(label, lp[0], lp[1] + fs);
@@ -243,13 +257,13 @@ function render(g: CanvasRenderingContext2D, W: number, H: number, t: number, se
     const n = Math.round(score * 86), p = P(0, 2.7, pz(0));
     g.globalAlpha = scoreA;
     g.textAlign = "center";
-    g.font = `700 ${fs * 2.2}px ui-sans-serif,system-ui,sans-serif`;
+    g.font = `700 ${fs * 2.2}px ${fonts.mono}`;
     g.fillStyle = n >= 80 ? GREEN : YELLOW;
     g.shadowColor = rgba(GREEN, 0.6);
     g.shadowBlur = n >= 80 ? 18 : 0;
     g.fillText(String(n), p[0], p[1]);
     g.shadowBlur = 0;
-    g.font = `600 ${fs * 0.85}px ui-sans-serif,system-ui,sans-serif`;
+    g.font = `500 ${fs * 0.85}px ${fonts.mono}`;
     g.fillStyle = SUB;
     g.fillText("ATS score", p[0], p[1] + fs * 1.3);
     g.globalAlpha = 1;
@@ -263,11 +277,12 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     const cv = ref.current, g = cv?.getContext("2d");
     if (!cv || !g) return;
     const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    let W = 0, H = 0, raf = 0, last = 0, time = 0.8, on = true, started = false;
+    let W = 0, H = 0, raf = 0, last = 0, time = 0.8, on = true, started = false, alive = true;
     let yaw = 0, pitch = 0, tyaw = 0, tpitch = 0, sc = 0;
+    let fonts = SYSTEM_FONTS;
 
     const frame = (still: boolean) =>
-      W && render(g, W, H, (time / LOOP) % 1, time, -0.6 + yaw, 0.5 + pitch + sc * 0.12, still ? 0 : sc, still);
+      W && render(g, W, H, (time / LOOP) % 1, time, -0.6 + yaw, 0.5 + pitch + sc * 0.12, still ? 0 : sc, still, fonts);
     const size = () => {
       const r = cv.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
       W = r.width; H = r.height;
@@ -305,6 +320,7 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     const io = new IntersectionObserver(([e]) => { on = e.isIntersecting; sync(); });
     const go = () => {
       started = true;
+      fonts = readFonts();
       size();
       cv.style.opacity = "1";
       ro.observe(cv);
@@ -314,10 +330,30 @@ export default function HeroScene({ className = "" }: { className?: string }) {
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: object) => number; cancelIdleCallback?: (id: number) => void };
     const idle = w.requestIdleCallback ? w.requestIdleCallback(go, { timeout: 700 }) : setTimeout(go, 150);
 
+    // Canvas text does not repaint when a web font arrives: ask for the two
+    // faces it uses, then draw once more with them (a still frame under
+    // reduced motion, otherwise the next animation frame picks them up).
+    const fontSet = document.fonts;
+    if (fontSet) {
+      const want = readFonts();
+      Promise.all([
+        fontSet.load(`600 14px ${want.display}`),
+        fontSet.load(`700 30px ${want.mono}`),
+      ])
+        .catch(() => undefined)
+        .then(() => fontSet.ready)
+        .then(() => {
+          if (!alive) return;
+          fonts = readFonts();
+          if (started && !raf) frame(mq.matches);
+        });
+    }
+
     addEventListener("pointermove", move, { passive: true });
     document.addEventListener("visibilitychange", sync);
     mq.addEventListener("change", sync);
     return () => {
+      alive = false;
       if (w.cancelIdleCallback) w.cancelIdleCallback(idle as number); else clearTimeout(idle);
       stop();
       ro.disconnect();
