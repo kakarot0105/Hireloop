@@ -31,21 +31,44 @@ STEPS
 9. Then set STATUS: DONE in HANDOFF.md.
 
 ## Done
-(nothing yet)
+- Step 1 (read-only audit & test baseline): Read `lib/ai-router.ts`, `lib/ai-providers.ts`, `app/autopilot/keys/page.tsx`, `app/api/autopilot/keys/route.ts`, `lib/ai-router-db.ts`, `lib/autopilot-api.ts`, `lib/autopilot-server.ts`, `app/autopilot/page.tsx`, `app/onboarding/page.tsx`, `app/page.tsx`, `app/privacy/page.tsx`, `app/dashboard/page.tsx`, `lib/digest.ts`, `migrations/005_autopilot.sql`–`008_autopilot_min_ats_default.sql`, `.github/workflows/deploy.yml`, `.env.example`, and `tests/integration/ai-router-db.itest.ts`. Verified existing `tsc --noEmit`, unit tests (276/276), and integration tests (13/13) pass.
 
 ## Next steps
-(first agent: break the goal into small steps and list them here)
+1. Add Cerebras and Mistral to `lib/ai-providers.ts` as OpenAI-compatible providers (`id: 'cerebras'` and `id: 'mistral'`), checking official docs for base URLs, free-tier model IDs, daily limits, and data training policy (`trainsOnPrompts`, true if unclear); keep base URL and models overridable via `AI_BASEURL_<ID>`, `AI_MODEL_STRONG_<ID>`, `AI_MODEL_FAST_<ID>`. Record in HANDOFF.md whether each provider was verified from official docs or is unverified.
+2. Implement owner-key shared pool in `lib/ai-router.ts` and `lib/ai-router-db.ts`: look up owner user by `HIRELOOP_OWNER_EMAIL` (case-insensitive against `"user".email`; unset = no owner), load owner's saved keys (respecting owner's `gemini_opt_in` for Gemini), and build shared pool in order: owner's saved keys (in provider order, rotating/falling back like own keys) -> server `GROQ_API_KEY` -> `LLM7` (`keyless`) last.
+3. Update `app/api/autopilot/keys/route.ts` and `app/autopilot/keys/page.tsx` so when the signed-in user matches `HIRELOOP_OWNER_EMAIL`, the AI keys page shows `"Your keys are also used for testers who have not added their own."`, while testers never see owner keys, owner providers, or owner status. Add an integration test in `tests/integration/ai-router-db.itest.ts` (and/or API route test) proving a tester's run uses the owner's key and no API route ever leaks the owner's key or trailing characters.
+4. Replace `FREE_APPLICATIONS = 2` with daily shared-pool limits (`HIRELOOP_SHARED_APPS_PER_DAY`, default 5 per user/day; `HIRELOOP_SHARED_DAILY_CAP`, default 150 site-wide/day), adding a numbered migration `migrations/009_*.sql` only if existing columns cannot accurately track daily shared-pool tailored applications per user and site-wide. Stop runs cleanly when either limit is hit with a clear message stating UTC reset time and that adding a free key lifts the limit. Update all "2 free applications" / "two free" copy (`app/autopilot/page.tsx`, `app/autopilot/keys/page.tsx`, `app/onboarding/page.tsx`, `app/page.tsx`, and any dashboard/email text).
+5. Update `.github/workflows/deploy.yml` to pass `HIRELOOP_OWNER_EMAIL: ${{ secrets.HIRELOOP_OWNER_EMAIL }}` (safe when empty) into `.env.production.local` (no provider key secrets), and add `HIRELOOP_OWNER_EMAIL=owner@example.com`, `HIRELOOP_SHARED_APPS_PER_DAY=5`, and `HIRELOOP_SHARED_DAILY_CAP=150` to `.env.example`.
+6. Rewrite the "AI services" section of `app/privacy/page.tsx` in plain short sentences listing shared free services dynamically from `lib/ai-providers.ts` (with `trainsOnPrompts` training disclosure), explaining own keys vs shared services and Gemini opt-in; align onboarding consent/notice text (`app/onboarding/page.tsx`, linking to `/privacy`), AI keys page (`app/autopilot/keys/page.tsx`), and landing page (`app/page.tsx`).
+7. Add comprehensive unit tests in `tests/ai-router.test.ts` (pool order, skipping providers without server/owner key, per-user daily allowance, site-wide cap, stop message), apply any new migration to `hireloop_it_main` and `hireloop_e2e`, and verify `tsc --noEmit`, `npm test`, `npm run test:integration`, and `next build` all pass.
+8. Run the Playwright browser check against `HL_REPO="$(pwd)" HL_PORT=3413 bash /private/tmp/claude-501/s/657253280647/scratchpad/e2e/start-e2e.sh` (sign up `@example.test`, upload `tests/fixtures/resume/sample.pdf`, finish onboarding, Run now with no keys, verify tailored application + daily allowance display, check `/privacy` signed out lists all shared providers), save screenshots in `.relay/screens/`, and stop the server.
+9. Push commits to open draft PR #8 (`cerebral/20261215T040226`) as fast-forward (verify with `gh pr list --state open --base main --json number,headRefName`), update PR body with a "Free tier with no setup" section via `gh pr edit` (changes, `HIRELOOP_OWNER_EMAIL` secret + live AI keys page workflow, defaults, unverified items; no AI model names), and set `STATUS: DONE` in `HANDOFF.md`.
 
 ## Decisions
-(none yet)
+- Keep shared pool building pure in `lib/ai-router.ts` (accepting owner keys/opt-in and daily counts as arguments) and Postgres queries in `lib/ai-router-db.ts` so `tests/ai-router.test.ts` remains pure Node without DB dependencies.
+- Keep all provider base URLs and models overridable via `AI_BASEURL_<ID>`, `AI_MODEL_STRONG_<ID>`, `AI_MODEL_FAST_<ID>` via `applyEnvOverrides`.
 
 ## Ruled out
-(nothing yet)
+- Putting provider API keys in GitHub secrets or `.github/workflows/deploy.yml` (owner explicitly decided to enter keys on the live site's AI keys page so they can rotate without redeploying).
+- Removing `LLM7 (keyless)` or setting `AUTOPILOT_SHARED_KEYLESS=0`.
 
 ## How to run tests
-(unknown yet)
+- Typecheck: `node_modules/.bin/tsc --noEmit`
+- Unit tests: `npm test` (runs `node --experimental-strip-types --test "tests/**/*.test.ts"`; 276 tests currently pass)
+- Integration tests: `DATABASE_URL=postgresql://hireloop@127.0.0.1:54329/hireloop_it_main API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' npm run test:integration` (13 tests currently pass)
+- Apply migration to test DBs (`hireloop_it_main`, `hireloop_e2e`):
+  `colima ssh --profile default -- sudo chroot /srv/pgroot su postgres -c "psql -h 127.0.0.1 -p 54329 -U hireloop -d <db> -q" < migrations/<file>.sql`
+- Production build check:
+  `NEXT_PUBLIC_APP_URL=http://localhost:3000 BETTER_AUTH_URL=http://localhost:3000 BETTER_AUTH_SECRET='ci-test-secret-min-32-characters-long!!' API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' DATABASE_URL=postgresql://hireloop:hireloop@localhost:5432/hireloop node node_modules/next/dist/bin/next build`
 
 ## Notes for the next agent
-(none yet)
+- **Worktree symlinks & sandbox:** `node_modules` and `career-ops/node_modules` in this worktree are symlinks to `/Users/bulmanik/Documents/GitHub/Hireloop/...`, and `.git` points into the main repo's `.git/worktrees/hl-fix-ui`. Commands that follow those symlinks (`npm test`, `tsc`, `npm run test:integration`, `git`) fail with `Operation not permitted` / `not a git repository` inside the default sandbox and need `BypassSandbox: true`.
+- **Open draft PR:** `gh pr list --state open --base main --json number,headRefName` currently returns PR `#8` on branch `cerebral/20261215T040226` ("Fix what testers found; add privacy page, account deletion and password reset"), and this worktree's branch `cerebral/20261215T042646` is based directly on `37906b2` (`cerebral/20261215T040226`).
+- **TypeScript target:** `tsconfig.json` uses strict mode with target `es2017` — do not use regex lookbehind or `String.matchAll`.
+- **Existing lifetime limit locations:** `FREE_APPLICATIONS = 2` is in `lib/ai-router.ts` and used in `lib/ai-router-db.ts` (`countTailored`, `getRouterState`), `tests/ai-router.test.ts`, `tests/integration/ai-router-db.itest.ts`. UI copy mentioning "two free" / "free applications" is in `app/autopilot/page.tsx`, `app/autopilot/keys/page.tsx`, `app/onboarding/page.tsx`, `app/page.tsx`, and `lib/ai-providers.ts` (LLM7 step). Check `app/dashboard/page.tsx` and `lib/usage.ts` too (`lib/usage.ts` governs legacy `/search`, `/evaluate`, `/cv-generator`, `/interview-prep` routes, separate from Autopilot).
+- **Important nuance for Step 2 & Step 4:**
+  - When `owner` keys are used in the shared pool for a tester, decide carefully what `Source.owner` is set to (owner's `userId` vs `SHARED_OWNER`) so daily provider quota in `ai_usage_daily` is shared accurately across testers + owner without letting a tester's `rateLimit` or `noteKeyResult` accidentally leak owner info or behave inconsistently.
+  - For daily shared-pool counting (Step 4): `auto_applications` currently has `resume_md`, `created_at`, `updated_at`, `applied_at`, `attempted_at` — note `updated_at` changes when a row transitions to `applied`/`needs_user`, and doesn't currently record `tailored_at` or whether the shared pool vs user's own key was used. Check whether a small migration (e.g., `migrations/009_*.sql`) adding a column or `ai_usage_daily` / `auto_applications` tracking is cleaner and safer than guessing from `updated_at`.
+  - Also check `tests/migration.test.ts` — it asserts statements in `005_autopilot.sql`; keep any new `009_*.sql` migration idempotent (`IF NOT EXISTS`).
 
 ## Relay log
