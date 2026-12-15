@@ -5,14 +5,17 @@ import { isRunInProgress, pgStore } from '@/lib/autopilot-server'
 import { remainingCap, utcDay } from '@/lib/autopilot'
 import { loadSettings, serverDryRun, sessionUser } from '@/lib/autopilot-api'
 import { UUID_RE, dayRange, isValidDay } from '@/lib/autopilot-validate'
+import { attachSignals } from '@/lib/job-signals'
 
 export const dynamic = 'force-dynamic'
 
-// Never description, and never file paths: only whether each file exists.
+// Never file paths: only whether each file exists. The description is read
+// only to work out the visa and contract chips (attachSignals drops it), so
+// the listing text itself is never sent.
 const LIST_COLUMNS = `id::text AS id, company, title, location, url, apply_url, ats, status, reason,
   match_score, ats_score, dry_run, created_at, updated_at, applied_at, attempted_at,
   (resume_md IS NOT NULL) AS has_resume, (pdf_path IS NOT NULL) AS has_pdf,
-  (screenshot_path IS NOT NULL) AS has_screenshot`
+  (screenshot_path IS NOT NULL) AS has_screenshot, description`
 
 export async function GET(req: NextRequest) {
   const user = await sessionUser()
@@ -28,7 +31,7 @@ export async function GET(req: NextRequest) {
       [id, user.id],
     )
     if (!rows[0]) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    return NextResponse.json({ row: rows[0] })
+    return NextResponse.json({ row: attachSignals(rows[0]) })
   }
 
   const now = new Date()
@@ -52,7 +55,7 @@ export async function GET(req: NextRequest) {
     getRouterState(user.id),
     isRunInProgress(user.id).catch(() => false),
   ])
-  const rows = rowsRes.rows
+  const rows = rowsRes.rows.map((r) => attachSignals(r))
 
   const by = (s: string) => rows.filter((r) => r.status === s).length
   // Today the queue is everything still waiting; for a past day, rows that were waiting then.
@@ -74,6 +77,8 @@ export async function GET(req: NextRequest) {
     capacityLeft: isToday ? remainingCap(settings.dailyCap, used) : null,
     dailyCap: settings.dailyCap,
     rows,
+    // Rows only show "Sponsorship not stated" to people who need sponsorship.
+    needsSponsorship: settings.answers.sponsorship === 'yes',
     router,
     enabled: settings.enabled,
     hasConsent: !!settings.consentAt,

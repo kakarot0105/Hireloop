@@ -460,6 +460,9 @@ export type StatusChipVariant =
   | "rejected"
   | "opt_in";
 
+const CHIP_BASE =
+  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap";
+
 const CHIP_META: Record<StatusChipVariant, { label: string; color: string; dot: string }> = {
   applied: { label: "Applied", color: "bg-ctp-green/15 text-ctp-green border-ctp-green/35", dot: "bg-ctp-green" },
   working: { label: "Working", color: "bg-ctp-green/15 text-ctp-green border-ctp-green/35", dot: "bg-ctp-green" },
@@ -486,12 +489,39 @@ export function StatusChip({
   const m = CHIP_META[status];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap ${m.color} ${className}`}
+      className={`${CHIP_BASE} ${m.color} ${className}`}
     >
       <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
       {label ?? m.label}
     </span>
   );
+}
+
+export type SignalChipTone = "good" | "bad" | "info" | "muted";
+
+// Same colour pairs as the status chips above (green, red, blue, neutral).
+const SIGNAL_TONE: Record<SignalChipTone, string> = {
+  good: CHIP_META.applied.color,
+  bad: CHIP_META.failed.color,
+  info: CHIP_META.queued.color,
+  muted: CHIP_META.skipped.color,
+};
+
+/**
+ * A fact read from a job listing (visa sponsorship, contract type, likely
+ * cap-exempt). Same shape as StatusChip but without the dot, so it does not
+ * read as the application's status.
+ */
+export function SignalChip({
+  tone,
+  label,
+  className = "",
+}: {
+  tone: SignalChipTone;
+  label: string;
+  className?: string;
+}) {
+  return <span className={`${CHIP_BASE} ${SIGNAL_TONE[tone]} ${className}`}>{label}</span>;
 }
 
 interface ScoreRingProps {

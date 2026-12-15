@@ -220,3 +220,56 @@ test('API routes show isOwner only to owner and never leak owner keys, trailing 
     }
   }
 })
+
+test('activity rows carry job signals read from the listing and never the description', { skip: !hasDb }, async () => {
+  const { activityRoute, api, pool } = await load()
+  const userId = `itest-api-signals-${runId}`
+  const cleanup = async () => {
+    await pool.query('DELETE FROM auto_applications WHERE user_id = $1', [userId])
+    await pool.query('DELETE FROM autopilot_settings WHERE user_id = $1', [userId])
+    await pool.query('DELETE FROM "user" WHERE id = $1', [userId])
+  }
+  await cleanup()
+  try {
+    await pool.query('INSERT INTO "user" (id, name, email) VALUES ($1, $2, $3)', [userId, 'Signals', `signals-${runId}@example.test`])
+    const noSponsorText = 'Build APIs. We are unable to sponsor visas for this role.'
+    await pool.query(
+      `INSERT INTO auto_applications (user_id, company, title, url, description) VALUES
+         ($1, 'Acme Corp', 'Backend Engineer', 'https://example.test/signals/1', $2),
+         ($1, 'Example State University', 'Data Engineer (Contract)', 'https://example.test/signals/2', 'H-1B sponsorship is available. C2C welcome.'),
+         ($1, 'Plain Co', 'Frontend Engineer', 'https://example.test/signals/3', NULL)`,
+      [userId, noSponsorText],
+    )
+    api.setSessionUserForTests(() => ({ id: userId, name: 'Signals', email: `signals-${runId}@example.test` }))
+
+    const res = await activityRoute.GET(new NextRequest('http://localhost/api/autopilot/activity'))
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.needsSponsorship, false)
+    const byCompany = new Map<string, any>(body.rows.map((r: any) => [r.company, r]))
+    assert.deepEqual(byCompany.get('Acme Corp').signals, { sponsorship: 'no', contractType: 'full_time', capExempt: null })
+    assert.deepEqual(byCompany.get('Example State University').signals, { sponsorship: 'yes', contractType: 'c2c', capExempt: 'university' })
+    assert.deepEqual(byCompany.get('Plain Co').signals, { sponsorship: 'unknown', contractType: 'full_time', capExempt: null })
+    for (const r of body.rows) assert.equal('description' in r, false)
+    assert.equal(JSON.stringify(body).includes('unable to sponsor'), false)
+
+    // The single-row (detail) response carries the same signals, still without the description.
+    const one = await activityRoute.GET(new NextRequest(`http://localhost/api/autopilot/activity?id=${byCompany.get('Acme Corp').id}`))
+    assert.equal(one.status, 200)
+    const oneBody = await one.json()
+    assert.deepEqual(oneBody.row.signals, { sponsorship: 'no', contractType: 'full_time', capExempt: null })
+    assert.equal('description' in oneBody.row, false)
+
+    // needsSponsorship follows the stored answer.
+    await pool.query(
+      `INSERT INTO autopilot_settings (user_id, answers) VALUES ($1, $2::jsonb)
+         ON CONFLICT (user_id) DO UPDATE SET answers = EXCLUDED.answers`,
+      [userId, JSON.stringify({ sponsorship: 'yes' })],
+    )
+    const res2 = await activityRoute.GET(new NextRequest('http://localhost/api/autopilot/activity'))
+    assert.equal((await res2.json()).needsSponsorship, true)
+  } finally {
+    api.setSessionUserForTests(null)
+    await cleanup()
+  }
+})

@@ -1,10 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  MAX_ROW_CHIPS,
+  attachSignals,
   detectCapExempt,
   detectContractType,
   detectJobSignals,
   detectSponsorship,
+  signalChips,
 } from '../lib/job-signals.ts'
 
 // ---------------------------------------------------------------------------
@@ -227,5 +230,67 @@ test('detectJobSignals: combines sponsorship, contractType, and capExempt', () =
     sponsorship: 'yes',
     contractType: 'c2c',
     capExempt: 'nonprofit research',
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Chips
+// ---------------------------------------------------------------------------
+
+test('signalChips: labels and order for each signal', () => {
+  assert.deepEqual(
+    signalChips({ sponsorship: 'yes', contractType: 'c2c', capExempt: 'university' }).map((c) => c.label),
+    ['Sponsors visas', 'C2C', 'Likely cap-exempt (university)'],
+  )
+  assert.deepEqual(
+    signalChips({ sponsorship: 'no', contractType: 'w2_only', capExempt: 'university hospital' }).map((c) => c.label),
+    ['No sponsorship', 'W2 only', 'Likely cap-exempt (university hospital)'],
+  )
+  assert.deepEqual(
+    signalChips({ sponsorship: 'unknown', contractType: 'contract', capExempt: null }).map((c) => c.label),
+    ['Sponsorship not stated', 'Contract'],
+  )
+})
+
+test('signalChips: a plain full-time job only says sponsorship is not stated, and that can be hidden', () => {
+  const plain = { sponsorship: 'unknown', contractType: 'full_time', capExempt: null } as const
+  assert.deepEqual(signalChips(plain), [{ key: 'sponsorship', label: 'Sponsorship not stated', tone: 'muted' }])
+  assert.deepEqual(signalChips(plain, { showNotStated: false }), [])
+  assert.deepEqual(signalChips(null), [])
+  assert.deepEqual(signalChips(undefined), [])
+})
+
+test('signalChips: never more than MAX_ROW_CHIPS, and every cap-exempt label says "Likely"', () => {
+  for (const sponsorship of ['yes', 'no', 'unknown'] as const) {
+    for (const contractType of ['c2c', 'w2_only', 'contract', 'full_time'] as const) {
+      for (const capExempt of ['university', 'university hospital', 'nonprofit research', 'government lab', null] as const) {
+        const chips = signalChips({ sponsorship, contractType, capExempt })
+        assert.ok(chips.length <= MAX_ROW_CHIPS)
+        for (const c of chips) if (c.key === 'capExempt') assert.match(c.label, /^Likely cap-exempt \(/)
+      }
+    }
+  }
+})
+
+test('attachSignals: adds signals from the stored listing and drops the description', () => {
+  const out = attachSignals({
+    id: 'a1',
+    company: 'Acme Corp',
+    title: 'Backend Engineer',
+    description: 'We are unable to sponsor visas for this role.',
+  })
+  assert.deepEqual(out, {
+    id: 'a1',
+    company: 'Acme Corp',
+    title: 'Backend Engineer',
+    signals: { sponsorship: 'no', contractType: 'full_time', capExempt: null },
+  })
+  assert.equal('description' in out, false)
+
+  // A row stored without a description states nothing.
+  assert.deepEqual(attachSignals({ title: 'Engineer', company: null, description: null }).signals, {
+    sponsorship: 'unknown',
+    contractType: 'full_time',
+    capExempt: null,
   })
 })

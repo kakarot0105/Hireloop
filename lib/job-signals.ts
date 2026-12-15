@@ -229,3 +229,67 @@ export function detectJobSignals(job: {
     capExempt: detectCapExempt(company, title, description),
   }
 }
+
+// ---------------------------------------------------------------------------
+// Display: the small chips shown on dashboard rows and in the detail view
+// ---------------------------------------------------------------------------
+
+export type SignalTone = 'good' | 'bad' | 'info' | 'muted'
+
+export interface SignalChipInfo {
+  key: 'sponsorship' | 'contract' | 'capExempt'
+  label: string
+  tone: SignalTone
+}
+
+/** A dashboard row shows at most this many chips; the detail view shows all. */
+export const MAX_ROW_CHIPS = 3
+
+const CONTRACT_LABELS: Record<Exclude<ContractType, 'full_time'>, string> = {
+  c2c: 'C2C',
+  w2_only: 'W2 only',
+  contract: 'Contract',
+}
+
+/**
+ * Chip labels for a job's signals, most useful first. Every label restates
+ * what the listing text says; the cap-exempt one is a guess and says "Likely".
+ * With `showNotStated: false` the "Sponsorship not stated" chip is left out.
+ */
+export function signalChips(
+  signals: JobSignals | null | undefined,
+  opts: { showNotStated?: boolean } = {},
+): SignalChipInfo[] {
+  if (!signals) return []
+  const chips: SignalChipInfo[] = []
+  if (signals.sponsorship === 'yes') chips.push({ key: 'sponsorship', label: 'Sponsors visas', tone: 'good' })
+  else if (signals.sponsorship === 'no') chips.push({ key: 'sponsorship', label: 'No sponsorship', tone: 'bad' })
+  else if (opts.showNotStated !== false) {
+    chips.push({ key: 'sponsorship', label: 'Sponsorship not stated', tone: 'muted' })
+  }
+  if (signals.contractType === 'c2c' || signals.contractType === 'w2_only' || signals.contractType === 'contract') {
+    chips.push({
+      key: 'contract',
+      label: CONTRACT_LABELS[signals.contractType],
+      tone: signals.contractType === 'c2c' ? 'info' : 'muted',
+    })
+  }
+  if (signals.capExempt) {
+    chips.push({ key: 'capExempt', label: `Likely cap-exempt (${signals.capExempt})`, tone: 'info' })
+  }
+  return chips
+}
+
+/**
+ * Swap a stored row's `description` for its signals, so API responses carry
+ * the chips' data without sending the full listing text to the browser.
+ */
+export function attachSignals<T extends { title: string; company?: string | null; description?: string | null }>(
+  row: T,
+): Omit<T, 'description'> & { signals: JobSignals } {
+  const { description, ...rest } = row
+  return {
+    ...rest,
+    signals: detectJobSignals({ title: row.title, company: row.company || '', description: description || '' }),
+  }
+}

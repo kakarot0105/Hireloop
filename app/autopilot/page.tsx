@@ -13,6 +13,7 @@ import {
   PageHeader,
   Panel,
   ScoreRing,
+  SignalChip,
   Skeleton,
   StatTile,
   StatusChip,
@@ -21,6 +22,7 @@ import {
   type StatusLightState,
 } from "@/components/ui";
 import { Switch } from "@/components/autopilot-ui";
+import { MAX_ROW_CHIPS, signalChips, type JobSignals } from "@/lib/job-signals";
 import { countNeedsYou, isTestRun, isTestRunAttempt, needsYou as rowNeedsYou } from "./needs-you";
 
 type Status = "queued" | "tailored" | "applied" | "needs_user" | "skipped" | "failed";
@@ -42,6 +44,8 @@ interface Row {
   has_resume: boolean;
   has_pdf: boolean;
   has_screenshot: boolean;
+  /** Read from the listing text on the server. Missing on an older response. */
+  signals?: JobSignals;
 }
 
 interface Activity {
@@ -65,6 +69,7 @@ interface Activity {
   onboarded: boolean;
   dryRun: boolean;
   running?: boolean;
+  needsSponsorship?: boolean;
 }
 
 interface Checked {
@@ -344,7 +349,7 @@ function ResumeText({ text }: { text: string }) {
 }
 
 function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () => void }) {
-  const [data, setData] = useState<{ resume_md: string | null; cover_note: string | null; title: string; company: string } | null>(null);
+  const [data, setData] = useState<{ resume_md: string | null; cover_note: string | null; title: string; company: string; signals?: JobSignals } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -405,6 +410,21 @@ function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () 
           )}
           {data && (
             <div className="space-y-8">
+              {data.signals && (
+                <section aria-label="What the job listing says">
+                  <h3 className={`${LABEL} mb-2.5`}>From the job listing</h3>
+                  <ul className="flex flex-wrap gap-1.5">
+                    {signalChips(data.signals).map((c) => (
+                      <li key={c.key} className="flex">
+                        <SignalChip tone={c.tone} label={c.label} />
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-xs leading-relaxed text-ctp-subtext0">
+                    Read from the listing&apos;s own wording{data.signals.capExempt ? "; cap-exempt is a guess from the employer's name or description" : ""}. Check the listing before you rely on it.
+                  </p>
+                </section>
+              )}
               <article className="rounded-xl border border-ctp-surface1 bg-ctp-base px-5 py-6 sm:px-8 sm:py-8">
                 <div className="mx-auto max-w-[68ch]">
                   {data.resume_md ? (
@@ -457,8 +477,20 @@ function rowTime(r: Row): { iso: string; text: string } | null {
   return { iso, text: d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
 }
 
-function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResume: (id: string) => void }) {
+function RowItem({
+  r,
+  priority,
+  needsSponsorship,
+  onResume,
+}: {
+  r: Row;
+  priority?: boolean;
+  needsSponsorship?: boolean;
+  onResume: (id: string) => void;
+}) {
   const job = safeUrl(r.url);
+  // Stated facts always show; "not stated" only for people who need sponsorship.
+  const chips = signalChips(r.signals, { showNotStated: !!needsSponsorship }).slice(0, MAX_ROW_CHIPS);
   const apply = safeUrl(r.apply_url) || job;
   const needsYou = rowNeedsYou(r);
   const testRun = isTestRunAttempt(r);
@@ -538,6 +570,15 @@ function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResu
               <span>Match {r.match_score ?? "-"}</span>
               <span className="sr-only">ATS {r.ats_score ?? "-"}</span>
             </p>
+            {chips.length > 0 && (
+              <ul aria-label="From the job listing" className="mt-2 flex flex-wrap gap-1.5">
+                {chips.map((c) => (
+                  <li key={c.key} className="flex">
+                    <SignalChip tone={c.tone} label={c.label} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
         <ScoreRing score={r.ats_score} />
@@ -997,7 +1038,7 @@ export default function AutopilotPage() {
                         }`}
                       >
                         {rows.map((r) => (
-                          <RowItem key={r.id} r={r} priority={needs} onResume={setResumeId} />
+                          <RowItem key={r.id} r={r} priority={needs} needsSponsorship={data.needsSponsorship} onResume={setResumeId} />
                         ))}
                       </ul>
                     ) : (
