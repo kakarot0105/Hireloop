@@ -233,7 +233,7 @@ export function PageHeader({
       {glow && (
         <div
           aria-hidden="true"
-          className="flight-header-glow pointer-events-none absolute -inset-x-6 -top-8 bottom-0 -z-10 rounded-3xl"
+          className="flight-header-glow pointer-events-none absolute -inset-x-4 sm:-inset-x-6 -top-8 bottom-0 -z-10 rounded-3xl"
         />
       )}
       {backHref && (

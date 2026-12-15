@@ -25,12 +25,15 @@ export function Switch({
   onChange,
   label,
   disabled,
+  size = "md",
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
   disabled?: boolean;
+  size?: "md" | "lg";
 }) {
+  const lg = size === "lg";
   return (
     <button
       type="button"
@@ -39,14 +42,14 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve focus-visible:ring-offset-2 focus-visible:ring-offset-ctp-crust disabled:opacity-50 disabled:cursor-not-allowed ${
+      className={`relative inline-flex ${lg ? "h-11 w-20" : "h-7 w-12"} shrink-0 items-center rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve focus-visible:ring-offset-2 focus-visible:ring-offset-ctp-crust disabled:opacity-50 disabled:cursor-not-allowed ${
         checked ? "bg-ctp-green border-ctp-green" : "bg-ctp-surface0 border-ctp-overlay0"
       }`}
     >
       <span
-        className={`inline-block h-5 w-5 rounded-full bg-ctp-crust shadow transition-transform duration-150 ${
-          checked ? "translate-x-6" : "translate-x-1"
-        }`}
+        className={`inline-block rounded-full bg-ctp-crust shadow transition-transform duration-150 ${
+          lg ? "h-9 w-9" : "h-5 w-5"
+        } ${checked ? (lg ? "translate-x-[38px]" : "translate-x-6") : "translate-x-1"}`}
       />
     </button>
   );
