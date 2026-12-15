@@ -85,6 +85,89 @@ body {
   animation: flight-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
 }
 
+/* Auth pages: glow behind the brand panel (wordmark side, never behind form text) */
+.flight-brand-glow {
+  background:
+    radial-gradient(70% 50% at 0% 0%, rgba(203, 166, 247, 0.16), transparent 70%),
+    radial-gradient(60% 45% at 100% 100%, rgba(137, 180, 250, 0.10), transparent 70%);
+}
+
+/* Auth pages: a resume travels the rail once (Tailor, Check, Apply) and rests at Apply. */
+@keyframes auth-doc-travel {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  22%,
+  36% {
+    transform: translateX(40px);
+  }
+  56%,
+  70% {
+    transform: translateX(160px);
+  }
+  92%,
+  100% {
+    transform: translateX(280px);
+    opacity: 1;
+  }
+}
+
+@keyframes auth-rail-fill {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  22%,
+  36% {
+    stroke-dashoffset: 0.822;
+  }
+  56%,
+  70% {
+    stroke-dashoffset: 0.411;
+  }
+  92%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes auth-station-on {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.auth-doc {
+  animation: auth-doc-travel 3600ms cubic-bezier(0.45, 0, 0.25, 1) 400ms both;
+}
+
+.auth-rail {
+  stroke-dasharray: 1;
+  animation: auth-rail-fill 3600ms cubic-bezier(0.45, 0, 0.25, 1) 400ms both;
+}
+
+.auth-station {
+  animation: auth-station-on 260ms ease-out both;
+}
+
+.auth-station-1 {
+  animation-delay: 1190ms;
+}
+
+.auth-station-2 {
+  animation-delay: 2420ms;
+}
+
+.auth-station-3 {
+  animation-delay: 3710ms;
+}
+
 /* Breathing status light for an active run */
 @keyframes status-breathe {
   0%,

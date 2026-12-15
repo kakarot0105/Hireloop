@@ -1,8 +1,11 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
-import { Label } from '@/components/ui'
+import { AUTH_LINK, AuthResult, AuthShell, FieldError } from '@/components/auth-shell'
+import { Button, Input, Label } from '@/components/ui'
 import Link from 'next/link'
 import { useState } from 'react'
+
+const FIELD = '!min-h-[48px] !text-base'
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
@@ -28,37 +31,35 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f0f1a] flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center">
-          <h1 className="text-3xl font-bold text-white">Reset your password</h1>
-          <p className="text-gray-400 mt-2">Enter the email you signed up with. We will send you a link to choose a new password.</p>
-        </div>
-
-        {sent ? (
-          <div role="status" className="rounded-xl border border-gray-700 bg-gray-800 p-4 text-ctp-text">
-            <p>If an account exists for that email, we sent a link to reset the password. It works for one hour.</p>
-            <p className="mt-2 text-sm text-ctp-subtext0">No email after a few minutes? Check your spam folder, or try again.</p>
+    <AuthShell
+      eyebrow="Password reset"
+      title="Reset your password"
+      subtitle="Enter the email you signed up with. We will send you a link to choose a new password."
+    >
+      {sent ? (
+        <AuthResult tone="success" role="status">
+          <p>If an account exists for that email, we sent a link to reset the password. It works for one hour.</p>
+          <p className="mt-2 text-sm text-ctp-subtext0">No email after a few minutes? Check your spam folder, or try again.</p>
+        </AuthResult>
+      ) : (
+        <form onSubmit={handleSubmit} className="animate-enter enter-delay-1 space-y-5">
+          <div>
+            <Label htmlFor="forgot-email">Email</Label>
+            <Input id="forgot-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required
+              aria-describedby={error ? 'forgot-error' : undefined}
+              className={FIELD} />
+            {error && <FieldError id="forgot-error">{error}</FieldError>}
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <div>
-              <Label htmlFor="forgot-email">Email</Label>
-              <input id="forgot-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required
-                className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-            </div>
-            {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
-            <button type="submit" disabled={loading}
-              className="w-full py-3 rounded-xl bg-purple-600 text-white font-semibold hover:bg-purple-700 transition disabled:opacity-50">
-              {loading ? 'Sending...' : 'Send reset link'}
-            </button>
-          </form>
-        )}
+          <Button type="submit" size="lg" disabled={loading} className="w-full">
+            {loading && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-ctp-crust/30 border-t-ctp-crust" />}
+            {loading ? 'Sending...' : 'Send reset link'}
+          </Button>
+        </form>
+      )}
 
-        <p className="text-center text-ctp-subtext0 text-sm">
-          Remembered it? <Link href="/login" className="text-purple-400 hover:underline">Sign in</Link>
-        </p>
-      </div>
-    </div>
+      <p className="animate-enter enter-delay-2 mt-8 border-t border-ctp-surface1 pt-6 text-sm text-ctp-subtext0">
+        Remembered it? <Link href="/login" className={AUTH_LINK}>Sign in</Link>
+      </p>
+    </AuthShell>
   )
 }

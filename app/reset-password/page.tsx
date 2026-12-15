@@ -1,10 +1,12 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
-import { Label } from '@/components/ui'
+import { AUTH_LINK, AuthResult, AuthShell, FieldError } from '@/components/auth-shell'
+import { Button, Input, Label, Skeleton } from '@/components/ui'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
 const MIN_LENGTH = 8
+const FIELD = '!min-h-[48px] !text-base'
 
 export default function ResetPasswordPage() {
   // undefined while reading the URL, null when the link has no usable token.
@@ -44,49 +46,57 @@ export default function ResetPasswordPage() {
     }
   }
 
-  return (
-    <div className="min-h-screen bg-[#0f0f1a] flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center">
-          <h1 className="text-3xl font-bold text-white">Choose a new password</h1>
-        </div>
+  // Which field the message belongs under (the two checks above are about one field each).
+  const confirmError = error === 'The two passwords are not the same.'
 
-        {token === undefined ? null : done ? (
-          <div role="status" className="rounded-xl border border-gray-700 bg-gray-800 p-4 text-ctp-text">
-            <p>Your password is changed. You are signed out on every device.</p>
-            <p className="mt-3">
-              <Link href="/login" className="text-purple-400 hover:underline">Sign in with your new password</Link>
-            </p>
+  return (
+    <AuthShell eyebrow="Password reset" title="Choose a new password">
+      {token === undefined ? (
+        <div role="status" aria-label="Loading" className="space-y-5">
+          <Skeleton className="h-[76px]" />
+          <Skeleton className="h-[76px]" />
+          <Skeleton className="h-12" />
+        </div>
+      ) : done ? (
+        <AuthResult tone="success" role="status">
+          <p>Your password is changed. You are signed out on every device.</p>
+          <p className="mt-3">
+            <Link href="/login" className={AUTH_LINK}>Sign in with your new password</Link>
+          </p>
+        </AuthResult>
+      ) : token === null ? (
+        <AuthResult tone="warn" role="alert">
+          <p>This link is not valid any more. Links work once, for one hour.</p>
+          <p className="mt-3">
+            <Link href="/forgot-password" className={AUTH_LINK}>Ask for a new link</Link>
+          </p>
+        </AuthResult>
+      ) : (
+        <form onSubmit={handleSubmit} className="animate-enter enter-delay-1 space-y-5">
+          <div>
+            <Label htmlFor="reset-password">New password (at least {MIN_LENGTH} characters)</Label>
+            <Input id="reset-password" type="password" autoComplete="new-password" value={password}
+              onChange={(e) => setPassword(e.target.value)} required minLength={MIN_LENGTH}
+              aria-invalid={error && !confirmError ? true : undefined}
+              aria-describedby={error && !confirmError ? 'reset-error' : undefined}
+              className={FIELD} />
+            {error && !confirmError && <FieldError id="reset-error">{error}</FieldError>}
           </div>
-        ) : token === null ? (
-          <div role="alert" className="rounded-xl border border-gray-700 bg-gray-800 p-4 text-ctp-text">
-            <p>This link is not valid any more. Links work once, for one hour.</p>
-            <p className="mt-3">
-              <Link href="/forgot-password" className="text-purple-400 hover:underline">Ask for a new link</Link>
-            </p>
+          <div>
+            <Label htmlFor="reset-confirm">New password again</Label>
+            <Input id="reset-confirm" type="password" autoComplete="new-password" value={confirm}
+              onChange={(e) => setConfirm(e.target.value)} required minLength={MIN_LENGTH}
+              aria-invalid={confirmError ? true : undefined}
+              aria-describedby={confirmError ? 'reset-error' : undefined}
+              className={FIELD} />
+            {confirmError && <FieldError id="reset-error">{error}</FieldError>}
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <div>
-              <Label htmlFor="reset-password">New password (at least {MIN_LENGTH} characters)</Label>
-              <input id="reset-password" type="password" autoComplete="new-password" value={password}
-                onChange={(e) => setPassword(e.target.value)} required minLength={MIN_LENGTH}
-                className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-            </div>
-            <div>
-              <Label htmlFor="reset-confirm">New password again</Label>
-              <input id="reset-confirm" type="password" autoComplete="new-password" value={confirm}
-                onChange={(e) => setConfirm(e.target.value)} required minLength={MIN_LENGTH}
-                className="w-full px-4 py-3 rounded-xl bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-            </div>
-            {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
-            <button type="submit" disabled={loading}
-              className="w-full py-3 rounded-xl bg-purple-600 text-white font-semibold hover:bg-purple-700 transition disabled:opacity-50">
-              {loading ? 'Saving...' : 'Save new password'}
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+          <Button type="submit" size="lg" disabled={loading} className="w-full">
+            {loading && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-ctp-crust/30 border-t-ctp-crust" />}
+            {loading ? 'Saving...' : 'Save new password'}
+          </Button>
+        </form>
+      )}
+    </AuthShell>
   )
 }

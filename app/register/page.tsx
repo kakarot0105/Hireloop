@@ -1,9 +1,12 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
-import { Label } from '@/components/ui'
+import { AUTH_LINK, AuthDivider, AuthShell, FieldError, OAuthButtons } from '@/components/auth-shell'
+import { Button, Input, Label } from '@/components/ui'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
+
+const FIELD = '!min-h-[48px] !text-base'
 
 export default function RegisterPage() {
   const router = useRouter()
@@ -62,57 +65,57 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f0f1a] flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center">
-          <h1 className="text-3xl font-bold text-white">Create your Hireloop account</h1>
-          <p className="text-gray-400 mt-2">Then tell it the jobs you want. It finds them, tailors your resume and applies.</p>
+    <AuthShell
+      eyebrow="Sign up"
+      title="Create your Hireloop account"
+      subtitle="Then tell it the jobs you want. It finds them, tailors your resume and applies."
+    >
+      <div className="animate-enter enter-delay-1">
+        <OAuthButtons
+          githubLabel="Sign up with GitHub"
+          googleLabel="Sign up with Google"
+          disabled={loading}
+          onSelect={handleOAuth}
+        />
+      </div>
+
+      <div className="animate-enter enter-delay-2 my-6">
+        <AuthDivider>or email</AuthDivider>
+      </div>
+
+      <form onSubmit={handleRegister} className="animate-enter enter-delay-3 space-y-5">
+        <div>
+          <Label htmlFor="register-name">Full name</Label>
+          <Input id="register-name" type="text" autoComplete="name" value={name} onChange={e => setName(e.target.value)} required
+            className={FIELD} />
         </div>
-        <div className="space-y-3">
-          <button onClick={() => handleOAuth('github')} disabled={loading}
-            className="w-full py-3 rounded-lg bg-gray-800 text-white font-medium hover:bg-gray-700 transition flex items-center justify-center gap-2">
-            Sign up with GitHub
-          </button>
-          <button onClick={() => handleOAuth('google')} disabled={loading}
-            className="w-full py-3 rounded-lg bg-purple-600 text-white font-medium hover:bg-purple-700 transition flex items-center justify-center gap-2">
-            Sign up with Google
-          </button>
+        <div>
+          <Label htmlFor="register-email">Email</Label>
+          <Input id="register-email" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required
+            className={FIELD} />
         </div>
-        <div className="relative flex items-center">
-          <div className="flex-grow border-t border-gray-700"></div>
-          <span className="px-4 text-ctp-subtext0 text-sm">or email</span>
-          <div className="flex-grow border-t border-gray-700"></div>
+        <div>
+          <Label htmlFor="register-password">Password (at least 8 characters)</Label>
+          <Input id="register-password" type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8}
+            aria-describedby={error ? 'register-error' : undefined}
+            className={FIELD} />
+          {error && <FieldError id="register-error">{error}</FieldError>}
         </div>
-        <form onSubmit={handleRegister} className="space-y-3">
-          <div>
-            <Label htmlFor="register-name">Full name</Label>
-            <input id="register-name" type="text" autoComplete="name" value={name} onChange={e => setName(e.target.value)} required
-              className="w-full px-4 py-3 rounded-lg bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-          </div>
-          <div>
-            <Label htmlFor="register-email">Email</Label>
-            <input id="register-email" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required
-              className="w-full px-4 py-3 rounded-lg bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-          </div>
-          <div>
-            <Label htmlFor="register-password">Password (at least 8 characters)</Label>
-            <input id="register-password" type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8}
-              className="w-full px-4 py-3 rounded-lg bg-gray-800 text-white border border-gray-700 focus:outline-none focus:border-purple-500" />
-          </div>
-          {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
-          <button type="submit" disabled={loading}
-            className="w-full py-3 rounded-lg bg-purple-600 text-white font-medium hover:bg-purple-700 transition disabled:opacity-50">
-            {loading ? 'Creating account...' : 'Create Account'}
-          </button>
-        </form>
-        <p className="text-center text-ctp-subtext0 text-sm">
-          Already have an account? <Link href="/login" className="text-purple-400 hover:underline">Sign in</Link>
+        <Button type="submit" size="lg" disabled={loading} className="w-full">
+          {loading && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-ctp-crust/30 border-t-ctp-crust" />}
+          {loading ? 'Creating account...' : 'Create Account'}
+        </Button>
+      </form>
+
+      <div className="animate-enter enter-delay-4 mt-8 space-y-3 border-t border-ctp-surface1 pt-6 text-sm text-ctp-subtext0">
+        <p>
+          Already have an account? <Link href="/login" className={AUTH_LINK}>Sign in</Link>
         </p>
-        <p className="text-center text-ctp-subtext0 text-sm">
+        <p>
           See what Hireloop keeps about you and how to delete it in the{' '}
-          <Link href="/privacy" className="text-purple-400 hover:underline">privacy page</Link>.
+          <Link href="/privacy" className={AUTH_LINK}>privacy page</Link>.
         </p>
       </div>
-    </div>
+    </AuthShell>
   )
 }
