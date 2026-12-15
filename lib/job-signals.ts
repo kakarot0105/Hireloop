@@ -5,6 +5,8 @@
 // no `@/` imports, no runtime imports of other project files, erasable
 // TypeScript only, ES2017 regexes only (no lookbehind, no String.matchAll).
 
+import type { H1bHistory } from './h1b'
+
 export type SponsorshipSignal = 'yes' | 'no' | 'unknown'
 export type ContractType = 'c2c' | 'w2_only' | 'contract' | 'full_time'
 export type CapExemptReason =
@@ -17,6 +19,8 @@ export interface JobSignals {
   sponsorship: SponsorshipSignal
   contractType: ContractType
   capExempt: CapExemptReason | null
+  /** USCIS H-1B approvals for an employer with this exact name; absent when there is no match. */
+  h1b?: H1bHistory
 }
 
 function normalizeText(value: string): string {
@@ -245,7 +249,7 @@ export function detectJobSignals(job: {
 export type SignalTone = 'good' | 'bad' | 'info' | 'muted'
 
 export interface SignalChipInfo {
-  key: 'sponsorship' | 'contract' | 'capExempt'
+  key: 'sponsorship' | 'h1b' | 'contract' | 'capExempt'
   label: string
   tone: SignalTone
 }
@@ -275,6 +279,10 @@ export function signalChips(
   else if (opts.showNotStated !== false) {
     chips.push({ key: 'sponsorship', label: 'Sponsorship not stated', tone: 'muted' })
   }
+  if (signals.h1b && signals.h1b.approvals > 0) {
+    const n = signals.h1b.approvals.toLocaleString('en-US')
+    chips.push({ key: 'h1b', label: `${n} H-1B approval${signals.h1b.approvals === 1 ? '' : 's'} (FY${signals.h1b.fiscalYear})`, tone: 'good' })
+  }
   if (signals.contractType === 'c2c' || signals.contractType === 'w2_only' || signals.contractType === 'contract') {
     chips.push({
       key: 'contract',
@@ -294,10 +302,13 @@ export function signalChips(
  */
 export function attachSignals<T extends { title: string; company?: string | null; description?: string | null }>(
   row: T,
+  opts: { h1b?: (company: string) => H1bHistory | null } = {},
 ): Omit<T, 'description'> & { signals: JobSignals } {
   const { description, ...rest } = row
-  return {
-    ...rest,
-    signals: detectJobSignals({ title: row.title, company: row.company || '', description: description || '' }),
+  const signals = detectJobSignals({ title: row.title, company: row.company || '', description: description || '' })
+  if (opts.h1b && row.company) {
+    const h = opts.h1b(row.company)
+    if (h) signals.h1b = h
   }
+  return { ...rest, signals }
 }

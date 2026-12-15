@@ -414,7 +414,7 @@ function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () 
                 <section aria-label="What the job listing says">
                   <h3 className={`${LABEL} mb-2.5`}>From the job listing</h3>
                   <ul className="flex flex-wrap gap-1.5">
-                    {signalChips(data.signals).map((c) => (
+                    {signalChips(data.signals).filter((c) => c.key !== "h1b").map((c) => (
                       <li key={c.key} className="flex">
                         <SignalChip tone={c.tone} label={c.label} />
                       </li>
@@ -422,6 +422,17 @@ function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () 
                   </ul>
                   <p className="mt-2 text-xs leading-relaxed text-ctp-subtext0">
                     Read from the listing&apos;s own wording{data.signals.capExempt ? "; cap-exempt is a guess from the employer's name or description" : ""}. Check the listing before you rely on it.
+                  </p>
+                </section>
+              )}
+              {data.signals?.h1b && (
+                <section aria-label="H-1B sponsor history">
+                  <h3 className={`${LABEL} mb-2.5`}>H-1B history (USCIS)</h3>
+                  <p className="text-sm leading-relaxed text-ctp-text">
+                    USCIS lists <span className="font-mono">{data.signals.h1b.approvals.toLocaleString("en-US")}</span> H-1B approvals (new and continuing) in fiscal year {data.signals.h1b.fiscalYear} for &ldquo;{data.signals.h1b.employer}&rdquo;.
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-ctp-subtext0">
+                    Matched by company name only, so check it is the same employer. Past sponsorship does not promise this job will sponsor; what the listing says comes first.
                   </p>
                 </section>
               )}

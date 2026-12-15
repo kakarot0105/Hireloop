@@ -6,6 +6,7 @@ import { remainingCap, utcDay } from '@/lib/autopilot'
 import { loadSettings, serverDryRun, sessionUser } from '@/lib/autopilot-api'
 import { UUID_RE, dayRange, isValidDay } from '@/lib/autopilot-validate'
 import { attachSignals } from '@/lib/job-signals'
+import { lookupH1b } from '@/lib/h1b-lookup'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
       [id, user.id],
     )
     if (!rows[0]) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    return NextResponse.json({ row: attachSignals(rows[0]) })
+    return NextResponse.json({ row: attachSignals(rows[0], { h1b: lookupH1b }) })
   }
 
   const now = new Date()
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest) {
     getRouterState(user.id),
     isRunInProgress(user.id).catch(() => false),
   ])
-  const rows = rowsRes.rows.map((r) => attachSignals(r))
+  const rows = rowsRes.rows.map((r) => attachSignals(r, { h1b: lookupH1b }))
 
   const by = (s: string) => rows.filter((r) => r.status === s).length
   // Today the queue is everything still waiting; for a past day, rows that were waiting then.
