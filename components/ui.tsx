@@ -239,7 +239,7 @@ export function PageHeader({
       {backHref && (
         <Link
           href={backHref}
-          className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-[0.1em] text-ctp-subtext0 hover:text-ctp-text transition-colors mb-3 py-1"
+          className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-[0.1em] text-ctp-subtext0 hover:text-ctp-text transition-colors min-h-[44px] sm:min-h-0 mb-1 sm:mb-3 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve"
         >
           <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
             <path d="M10 12.5 5.5 8 10 3.5" />

@@ -99,11 +99,3 @@ export function Checkbox({
     </label>
   );
 }
-
-export function Spinner() {
-  return (
-    <div className="min-h-[60vh] flex items-center justify-center" role="status" aria-label="Loading">
-      <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-    </div>
-  );
-}

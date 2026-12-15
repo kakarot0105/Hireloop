@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Badge, Button, Card, Input, Label } from "@/components/ui";
-import { Checkbox, Notice, Spinner } from "@/components/autopilot-ui";
+import { Button, Input, Label, PageHeader, Panel, Skeleton, StatusChip, StatusLight, type StatusLightState } from "@/components/ui";
+import { Checkbox, Notice } from "@/components/autopilot-ui";
 import { PROVIDERS, type ProviderInfo } from "@/lib/ai-providers";
 
 interface KeyState {
@@ -113,44 +113,96 @@ function ProviderCard({
     }
   }
 
+  const light: StatusLightState = p.keyless
+    ? "idle"
+    : ok
+      ? "ok"
+      : state?.saved && blockedByOptIn
+        ? "needs_you"
+        : state?.saved && state.lastError
+          ? "error"
+          : "idle";
+  const frame = ok ? "border-ctp-green/45" : light === "error" ? "border-ctp-red/45" : "border-ctp-surface1";
+
   return (
-    <Card className={`flex flex-col gap-4 ${ok ? "border-ctp-green/40" : ""}`}>
-      <div className="flex items-start justify-between gap-3">
+    <article
+      className={`flex flex-col overflow-hidden rounded-xl border bg-ctp-mantle shadow-[inset_0_1px_0_0_rgba(205,214,244,0.05)] transition-colors duration-200 ${frame}`}
+    >
+      <div className="flex flex-1 flex-col gap-4 p-5 sm:p-6">
         <div>
-          <h2 className="font-semibold text-ctp-text">{p.name}</h2>
-          <p className="text-xs text-ctp-subtext0 mt-0.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <StatusLight state={light} className="mt-[7px]" />
+              <h2 className="font-display text-lg font-semibold leading-6 tracking-tight text-ctp-text">{p.name}</h2>
+            </div>
+            <div className="shrink-0 pt-0.5">
+              {p.keyless ? (
+                <StatusChip status="missing" label="Built in" />
+              ) : ok ? (
+                <StatusChip status="working" />
+              ) : state?.saved && blockedByOptIn ? (
+                <StatusChip status="opt_in" />
+              ) : state?.saved && state.lastError ? (
+                <StatusChip status="rejected" label="Error" />
+              ) : state?.saved ? (
+                <StatusChip status="missing" label="Saved" />
+              ) : (
+                <StatusChip status="missing" />
+              )}
+            </div>
+          </div>
+          <p className="mt-2 font-mono text-xs tabular-nums text-ctp-subtext0">
             {p.keyless
               ? "Built in, no key needed"
               : p.appsPerDay > 0
                 ? `About ${p.appsPerDay} applications a day`
                 : "No daily figure published"}
           </p>
+          {p.trainsOnPrompts && (
+            <p className="mt-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-ctp-surface2 bg-ctp-surface0/80 px-2.5 py-0.5 font-mono text-[11px] font-medium text-ctp-subtext1">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-ctp-peach" />
+                May train on prompts
+              </span>
+            </p>
+          )}
         </div>
-        <div className="flex flex-wrap justify-end gap-1.5">
-          {p.trainsOnPrompts && <Badge color="peach" size="sm">May train on prompts</Badge>}
-          {state?.saved && p.optIn && !geminiOptIn && <Badge color="peach" size="sm">Off until you tick the opt-in</Badge>}
-          {ok && <Badge color="green" size="sm">Working</Badge>}
-        </div>
+
+        <p className="text-sm leading-relaxed text-ctp-subtext0">{p.note}</p>
+
+        {!p.keyless && (
+          <ol role="list" className="space-y-2">
+            {p.steps.map((s, i) => (
+              <li key={s} className="flex gap-3 text-sm leading-6 text-ctp-text">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-ctp-surface2 bg-ctp-base font-mono text-[11px] tabular-nums text-ctp-subtext1"
+                >
+                  {i + 1}
+                </span>
+                <span className="min-w-0">{s}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {p.signupUrl && (
+          <a
+            href={p.signupUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] w-fit items-center gap-1.5 rounded text-sm font-medium text-ctp-mauve transition-colors duration-150 hover:text-ctp-lavender focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve sm:min-h-0"
+          >
+            Get a {p.name.replace(/ \(.*\)$/, "")} key
+            <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 3.5h6.5V10M12.5 3.5l-9 9" />
+            </svg>
+          </a>
+        )}
       </div>
 
-      <p className="text-sm text-ctp-subtext0">{p.note}</p>
-
       {!p.keyless && (
-        <ol className="text-sm text-ctp-text list-decimal pl-5 space-y-1">
-          {p.steps.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ol>
-      )}
-      {p.signupUrl && (
-        <a href={p.signupUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-ctp-mauve hover:underline w-fit">
-          Get a {p.name.replace(/ \(.*\)$/, "")} key
-        </a>
-      )}
-
-      {!p.keyless && (
-        <>
-          <p className="text-xs text-ctp-subtext0" aria-live="polite">
+        <div className="flex flex-col gap-4 border-t border-ctp-surface1 bg-ctp-crust/40 p-5 sm:p-6">
+          <p className="break-words font-mono text-xs leading-5 text-ctp-subtext0" aria-live="polite">
             {state?.saved
               ? [
                   "Saved",
@@ -163,56 +215,90 @@ function ProviderCard({
           </p>
 
           {p.optIn && (
-            <div className="rounded-lg border border-ctp-peach/30 bg-ctp-peach/10 p-3">
+            <div className="rounded-lg border border-ctp-peach/45 bg-ctp-peach/10 px-3 py-1">
               <Checkbox id={`optin-${p.id}`} checked={geminiOptIn} onChange={handleOptIn}>
                 I accept that Google may read my resume text to improve its products.
               </Checkbox>
-              {blockedByOptIn && <p className="text-xs text-ctp-subtext0 mt-2 pl-8">Saving is off until you tick this.</p>}
+              {blockedByOptIn && <p className="pb-2 pl-8 text-xs text-ctp-subtext1">Saving is off until you tick this.</p>}
             </div>
           )}
 
           {p.keyFormat === "custom" && (
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className="grid gap-4">
               <div>
                 <Label htmlFor={`base-${p.id}`}>Base URL</Label>
-                <Input id={`base-${p.id}`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" />
+                <Input
+                  id={`base-${p.id}`}
+                  className="font-mono"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://api.example.com/v1"
+                />
               </div>
               <div>
                 <Label htmlFor={`model-${p.id}`}>Model id</Label>
-                <Input id={`model-${p.id}`} value={model} onChange={(e) => setModel(e.target.value)} placeholder="model-name" />
+                <Input id={`model-${p.id}`} className="font-mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model-name" />
               </div>
             </div>
           )}
 
           <div>
             <Label htmlFor={`key-${p.id}`}>{p.keyFormat === "accountId:token" ? "Account ID and token (accountId:token)" : "API key"}</Label>
-            <div className="flex flex-col sm:flex-row gap-2">
+            <div className="flex flex-col gap-2">
               <Input
                 id={`key-${p.id}`}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
+                className="font-mono tracking-wide placeholder:font-sans placeholder:tracking-normal disabled:cursor-not-allowed disabled:opacity-60"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 placeholder={state?.saved ? "Paste a new key to replace it" : "Paste your key"}
                 disabled={blockedByOptIn}
               />
-              <div className="flex gap-2 shrink-0">
-                <Button onClick={save} disabled={!key.trim() || busy !== "" || blockedByOptIn}>
+              <div className="flex gap-2">
+                <Button className="flex-1 whitespace-nowrap" onClick={save} disabled={!key.trim() || busy !== "" || blockedByOptIn}>
+                  {busy === "save" && <BusyDot className="border-ctp-crust/40 border-t-ctp-crust" />}
                   {busy === "save" ? "Testing..." : "Test and save"}
                 </Button>
                 {state?.saved && (
-                  <Button variant="secondary" onClick={remove} disabled={busy !== ""}>
+                  <Button variant="secondary" className="whitespace-nowrap" onClick={remove} disabled={busy !== ""}>
+                    {busy === "remove" && <BusyDot className="border-ctp-text/30 border-t-ctp-text" />}
                     {busy === "remove" ? "Removing..." : "Remove"}
                   </Button>
                 )}
               </div>
             </div>
           </div>
-        </>
+          {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+        </div>
       )}
-      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
-    </Card>
+    </article>
+  );
+}
+
+function BusyDot({ className }: { className: string }) {
+  return <span aria-hidden="true" className={`h-4 w-4 shrink-0 rounded-full border-2 animate-spin ${className}`} />;
+}
+
+const LABEL = "font-mono text-[11px] uppercase tracking-[0.12em] text-ctp-subtext0";
+const enter = (i: number) => ({ style: { animationDelay: `${i * 50}ms` } });
+
+function KeysSkeleton() {
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10" role="status" aria-label="Loading">
+      <Skeleton variant="line" className="w-40 !h-3" />
+      <Skeleton variant="line" className="mt-4 w-24 !h-3" />
+      <Skeleton variant="line" className="mt-3 w-40 !h-9" />
+      <Skeleton variant="line" className="mt-3 w-full max-w-2xl" />
+      <Skeleton variant="line" className="mt-2 w-2/3 max-w-xl" />
+      <Skeleton className="mt-8 h-40" />
+      <div className="mt-8 grid gap-4 md:grid-cols-2">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-80" />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -253,74 +339,120 @@ export default function KeysPage() {
 
   if (error) {
     return (
-      <div className="max-w-5xl mx-auto px-4 py-8">
-        <Notice tone="error">{error}</Notice>
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+        <PageHeader eyebrow="Autopilot" title="AI keys" backHref="/autopilot" backLabel="Back to Run Hireloop" className="animate-enter" />
+        <Notice tone="error" className="mt-8">
+          {error}
+        </Notice>
       </div>
     );
   }
-  if (!view) return <Spinner />;
+  if (!view) return <KeysSkeleton />;
 
   const byId = new Map(view.keys.map((k) => [k.provider, k]));
   const perDay = PROVIDERS.filter((p) => !p.keyless && working(byId.get(p.id)) && (!p.optIn || view.geminiOptIn)).reduce((sum, p) => sum + p.appsPerDay, 0);
   const pct = Math.min(100, (perDay / GOAL) * 100);
   const r = view.router;
+  const keyed = PROVIDERS.filter((p) => !p.keyless);
+  const workingCount = keyed.filter((p) => working(byId.get(p.id)) && (!p.optIn || view.geminiOptIn)).length;
+  const freePct = r.sharedAppsPerDay > 0 ? Math.max(0, Math.min(100, (r.freeApplicationsLeft / r.sharedAppsPerDay) * 100)) : 0;
+  const freeText = r.usingSharedPool
+    ? `${r.freeApplicationsLeft} of ${r.sharedAppsPerDay} free ${r.sharedAppsPerDay === 1 ? "application" : "applications"} left today (resets 00:00 UTC)`
+    : r.hasOwnKeys
+      ? "Using your own keys"
+      : r.sharedLimitReason === "user_daily_limit"
+        ? "Today's free allowance used (resets 00:00 UTC)"
+        : r.sharedLimitReason === "site_daily_cap"
+          ? "Site-wide daily shared allowance reached (resets 00:00 UTC)"
+          : "Add a key to keep going";
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <Link href="/autopilot" className="text-sm text-ctp-subtext0 hover:text-ctp-text">
-        Back to Run Hireloop
-      </Link>
-      <h1 className="text-2xl font-bold mt-2">AI keys</h1>
-      <p className="text-ctp-subtext0 mt-1 max-w-2xl">
-        Without your own keys, your resume goes to the shared free AI services. With your own keys, it goes only to the
-        services you added; Google Gemini is used only after its opt-in. Each key is tested before it is saved, stored
-        encrypted, and never shown again. See the{" "}
-        <Link href="/privacy" className="text-ctp-mauve hover:underline">
-          privacy page
-        </Link>{" "}
-        for which shared services may train on data.
-      </p>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <PageHeader
+        className="animate-enter"
+        eyebrow="Autopilot"
+        title="AI keys"
+        backHref="/autopilot"
+        backLabel="Back to Run Hireloop"
+        subtitle={
+          <>
+            Without your own keys, your resume goes to the shared free AI services. With your own keys, it goes only to the
+            services you added; Google Gemini is used only after its opt-in. Each key is tested before it is saved, stored
+            encrypted, and never shown again. See the{" "}
+            <Link href="/privacy" className="text-ctp-mauve underline decoration-ctp-mauve/40 underline-offset-2 hover:decoration-ctp-mauve">
+              privacy page
+            </Link>{" "}
+            for which shared services may train on data.
+          </>
+        }
+      />
       {view.isOwner && (
-        <p className="text-sm text-ctp-subtext0 mt-2 max-w-2xl">
+        <p className="animate-enter mt-3 max-w-2xl text-sm text-ctp-subtext0" {...enter(1)}>
           Your keys are also used for testers who have not added their own.
         </p>
       )}
 
-      <Card className="mt-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
-            <p className="text-3xl font-bold text-ctp-text">
-              {perDay}
-              <span className="text-base font-normal text-ctp-subtext0"> of {GOAL} applications a day</span>
-            </p>
-            <p className="text-sm text-ctp-subtext0 mt-1">Rough total from your working keys. Add more keys to get closer to {GOAL}.</p>
+      <div className="animate-enter mt-8" {...enter(1)}>
+        <Panel padding="none">
+          <div className="grid md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="p-5 sm:p-6">
+              <p className={LABEL}>Capacity from your keys</p>
+              <p className="mt-3 flex flex-wrap items-baseline gap-x-2">
+                <span className="font-display text-5xl font-bold leading-none tracking-tight tabular-nums text-ctp-text">{perDay}</span>
+                <span className="text-sm text-ctp-subtext0">
+                  {" "}of <span className="font-mono tabular-nums">{GOAL}</span> applications a day
+                </span>
+              </p>
+              <div
+                className="mt-5 h-2 overflow-hidden rounded-full bg-ctp-surface2"
+                role="meter"
+                aria-valuemin={0}
+                aria-valuemax={GOAL}
+                aria-valuenow={perDay}
+                aria-label="Applications a day from your keys"
+              >
+                <div className="h-full rounded-full bg-ctp-green transition-[width] duration-200" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="mt-1.5 flex justify-between font-mono text-[11px] tabular-nums text-ctp-subtext0" aria-hidden="true">
+                <span>0</span>
+                <span>50</span>
+                <span>{GOAL}</span>
+              </div>
+              <p className="mt-3 text-sm leading-relaxed text-ctp-subtext0">
+                Rough total from your working keys. Add more keys to get closer to {GOAL}.
+              </p>
+            </div>
+            <div className="border-t border-ctp-surface1 p-5 sm:p-6 md:border-l md:border-t-0">
+              <p className={LABEL}>Free daily allowance</p>
+              {r.usingSharedPool ? (
+                <>
+                  <p className="mt-3 flex flex-wrap items-baseline gap-x-2" aria-hidden="true">
+                    <span className="font-display text-5xl font-bold leading-none tracking-tight tabular-nums text-ctp-text">{r.freeApplicationsLeft}</span>
+                    <span className="text-sm text-ctp-subtext0">
+                      of <span className="font-mono tabular-nums">{r.sharedAppsPerDay}</span> left
+                    </span>
+                  </p>
+                  <div className="mt-5 h-2 overflow-hidden rounded-full bg-ctp-surface2" aria-hidden="true">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-200 ${r.freeApplicationsLeft ? "bg-ctp-mauve" : "bg-ctp-peach"}`}
+                      style={{ width: `${freePct}%` }}
+                    />
+                  </div>
+                  <p className="mt-3 text-sm leading-relaxed text-ctp-subtext0">{freeText}</p>
+                </>
+              ) : (
+                <div className="mt-4 flex items-start gap-3">
+                  <StatusLight state={r.hasOwnKeys ? "ok" : "needs_you"} className="mt-1.5" />
+                  <p className={`text-base font-medium leading-relaxed ${r.hasOwnKeys ? "text-ctp-text" : "text-ctp-peach"}`}>{freeText}</p>
+                </div>
+              )}
+            </div>
           </div>
-          <p className="text-sm text-ctp-subtext0">
-            {r.usingSharedPool
-              ? `${r.freeApplicationsLeft} of ${r.sharedAppsPerDay} free ${r.sharedAppsPerDay === 1 ? "application" : "applications"} left today (resets 00:00 UTC)`
-              : r.hasOwnKeys
-                ? "Using your own keys"
-                : r.sharedLimitReason === "user_daily_limit"
-                  ? "Today's free allowance used (resets 00:00 UTC)"
-                  : r.sharedLimitReason === "site_daily_cap"
-                    ? "Site-wide daily shared allowance reached (resets 00:00 UTC)"
-                    : "Add a key to keep going"}
-          </p>
-        </div>
-        <div
-          className="mt-4 h-3 rounded-full bg-ctp-surface1 overflow-hidden"
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={GOAL}
-          aria-valuenow={perDay}
-          aria-label="Applications a day from your keys"
-        >
-          <div className="h-full rounded-full bg-ctp-green transition-all duration-500" style={{ width: `${pct}%` }} />
-        </div>
-      </Card>
+        </Panel>
+      </div>
 
       {r.needsKeys && (
-        <div className="mt-4">
+        <div className="animate-enter mt-4" {...enter(2)}>
           <Notice tone="warn">
             {r.sharedLimitReason === "user_daily_limit"
               ? `You have used today's ${r.sharedAppsPerDay} free ${r.sharedAppsPerDay === 1 ? "application" : "applications"} on the shared AI services. It resets at 00:00 UTC, or add a working key below to lift the limit.`
@@ -331,7 +463,14 @@ export default function KeysPage() {
         </div>
       )}
 
-      <div className="grid md:grid-cols-2 gap-4 mt-6">
+      <div className="animate-enter mt-10 flex items-center gap-3" {...enter(3)}>
+        <p className={LABEL}>Services</p>
+        <span aria-hidden="true" className="h-px flex-1 bg-ctp-surface1" />
+        <p className="font-mono text-[11px] tabular-nums text-ctp-subtext0">
+          <span className={workingCount ? "text-ctp-green" : ""}>{workingCount}</span> / {keyed.length} working
+        </p>
+      </div>
+      <div className="animate-enter mt-4 grid gap-4 md:grid-cols-2" {...enter(4)}>
         {PROVIDERS.map((p) => (
           <ProviderCard key={p.id} p={p} state={byId.get(p.id)} geminiOptIn={view.geminiOptIn} onOptIn={setOptIn} onChange={setView} />
         ))}
