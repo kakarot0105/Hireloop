@@ -700,7 +700,7 @@ export default function AutopilotPage() {
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
       <PageHeader
         className="animate-enter"
-        eyebrow="Autopilot"
+        eyebrow="Job applications"
         title="Run Hireloop"
         badge={data?.dryRun ? <Badge color="mauve">Dry run</Badge> : undefined}
         subtitle={

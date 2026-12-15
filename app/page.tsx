@@ -30,7 +30,7 @@ const GUARDRAILS = [
   ["Your blocklist", "Companies on your list are never applied to."],
   [
     "Only jobs that fit",
-    "A job must match your role with a score of 60 or more, and the tailored resume must pass an ATS check at 80 or more by default.",
+    "A job must match your role with a score of 60 or more, and the tailored resume must pass an ATS check at 60 or more by default.",
   ],
   [
     "Nothing invented",
@@ -99,7 +99,7 @@ export default function LandingPage() {
           <div className="relative z-10 max-w-xl">
             <p className={`animate-enter flex items-center gap-3 text-ctp-subtext0 ${LABEL}`}>
               <StatusLight state="ok" size="sm" />
-              Job applications on autopilot
+              Job applications, handled for you
             </p>
             <h1 className="animate-enter enter-delay-1 mt-6 font-display text-[2.25rem] font-bold leading-[1.04] tracking-[-0.035em] text-ctp-text sm:text-6xl lg:text-[3.25rem] xl:text-[3.75rem]">
               Finds the job.

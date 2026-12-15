@@ -82,7 +82,7 @@ export function AuthShell({
         <div aria-hidden="true" className="flight-brand-glow pointer-events-none absolute inset-0" />
         <div className="relative animate-enter">
           <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-ctp-subtext0">
-            Job applications on autopilot
+            Job applications, handled for you
           </p>
           <p className="mt-4 font-display text-5xl font-semibold tracking-tight text-ctp-text xl:text-6xl">
             Hireloop

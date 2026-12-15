@@ -340,7 +340,7 @@ export default function KeysPage() {
   if (error) {
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-        <PageHeader eyebrow="Autopilot" title="AI keys" backHref="/autopilot" backLabel="Back to Run Hireloop" className="animate-enter" />
+        <PageHeader eyebrow="Run Hireloop" title="AI keys" backHref="/autopilot" backLabel="Back to Run Hireloop" className="animate-enter" />
         <Notice tone="error" className="mt-8">
           {error}
         </Notice>
@@ -370,7 +370,7 @@ export default function KeysPage() {
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
       <PageHeader
         className="animate-enter"
-        eyebrow="Autopilot"
+        eyebrow="Run Hireloop"
         title="AI keys"
         backHref="/autopilot"
         backLabel="Back to Run Hireloop"

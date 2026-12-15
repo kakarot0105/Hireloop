@@ -151,6 +151,8 @@ export interface DigestData {
   applied: DigestRow[]
   needsUser: DigestRow[]
   skipped: DigestRow[]
+  /** Dry-run attempts: forms filled to check them, nothing submitted. */
+  testRuns?: DigestRow[]
   queuedCount: number
   capacityLeft: number
   dryRun: boolean
@@ -886,9 +888,12 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
     try {
       const rows = await store.listDay(userId, start, end)
       const applied = rows.filter((r) => r.status === 'applied' && inRange(r.applied_at, start, end)).map(trimRow)
-      const needsUser = rows.filter((r) => r.status === 'needs_user' || r.status === 'failed').map(trimRow)
+      const isTestRun = (r: AppRow) => r.dry_run === true || r.reason === DRY_RUN_REASON
+      const attempted = rows.filter((r) => r.status === 'needs_user' || r.status === 'failed')
+      const needsUser = attempted.filter((r) => !isTestRun(r)).map(trimRow)
+      const testRuns = attempted.filter(isTestRun).map(trimRow)
       const skipped = rows.filter((r) => r.status === 'skipped').map(trimRow)
-      if (!applied.length && !needsUser.length && !skipped.length) {
+      if (!applied.length && !needsUser.length && !skipped.length && !testRuns.length) {
         summary.digest = 'empty'
       } else {
         const email = (answers.email || '').trim() || (contact.email || '').trim()
@@ -897,7 +902,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
           summary.digest = 'failed'
         } else {
           const ok = await deps.sendDigest({
-            userId, email, name, day, applied, needsUser, skipped,
+            userId, email, name, day, applied, needsUser, skipped, testRuns,
             queuedCount: await store.countActive(userId),
             capacityLeft: summary.remaining,
             dryRun: dryRunEnv,
