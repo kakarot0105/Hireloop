@@ -82,6 +82,7 @@ jobs:
             DATABASE_URL=postgresql://hireloop:${{ secrets.DB_PASSWORD }}@localhost:5432/hireloop
             API_KEY_ENCRYPTION_KEY=${{ secrets.API_KEY_ENCRYPTION_KEY }}
             GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
+            HIRELOOP_OWNER_EMAIL=${{ secrets.HIRELOOP_OWNER_EMAIL }}
             APIFY_API_KEY=${{ secrets.APIFY_API_KEY }}
             FIRECRAWL_API_KEY=${{ secrets.FIRECRAWL_API_KEY }}
             GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
