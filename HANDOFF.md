@@ -1,6 +1,6 @@
 # HANDOFF
 
-STATUS: IN PROGRESS
+STATUS: DONE
 
 ## Goal
 Visa-friendly job filters for Hireloop: sponsorship, H-1B sponsor history, cap-exempt employers and C2C. Repo: this git worktree of kakarot0105/Hireloop (Next.js 14 App Router, Tailwind, TypeScript strict with target es2017 so no regex lookbehind and no String.matchAll, Postgres). This branch starts from the finished tester-fix and design branch (pull request #8); the new work goes into its OWN draft pull request.
@@ -65,10 +65,13 @@ STEPS
   - Seen in the browser, second account that does NOT need sponsorship (`visab-...@example.test`): nothing is skipped for sponsorship (`noSponsorship: 0`), the no-sponsorship job is applied to (dry run) and its row has the red "No sponsorship" chip, rows with nothing stated have no grey chip, and with "Leave out all contract roles" the C2C job is left out and counted (`contractType: 1`).
   - Safety: the fixture log `.relay/visa-fixture-requests.log` has GET requests only (no refused submission attempt); `.relay/visa-blocked-fetches.log` was never created (no blocked outside fetch); dev mode keeps dry run forced. Both servers were stopped afterwards and `.next/` was removed.
   - Screenshots in `.relay/screens/`: `visa-dashboard-375.png`, `visa-dashboard-1280.png` (the two the goal asks for), `visa-dashboard-note-375.png`, `visa-detail-375.png`, `visa-detail-1280.png`, `visa-onboarding-step2-new-375.png`, `visa-onboarding-step2-375.png`, `visa-onboarding-step2-1280.png`, `visa-dashboard-no-sponsorship-needed-375.png`, `visa-dashboard-no-sponsorship-needed-1280.png`.
+- Step 7 (pull request): done on 2026-12-15. Branch `cerebral/20261215T071615` pushed to `origin` (9 commits, up to "relay(claude): step 7") and draft pull request #9 opened: https://github.com/kakarot0105/Hireloop/pull/9 , base `cerebral/20261215T040226` (the head branch of pull request #8), title "Visa-friendly job filters: sponsorship, H-1B history, cap-exempt, C2C", 17 files changed. Checked with `gh pr view 9`: draft, open, right base and head, body ends with the "Generated with Claude Code" line. The body covers what each filter does, where each fact comes from, the limits, what was verified, and says step 3 did not run and waits for the owner's OK. Not merged. No repo file changed except `HANDOFF.md`.
+- Step 8: `STATUS: DONE` set.
 
 ## Next steps
-1. Push this branch to `origin`, open ONE draft PR targeting PR #8's head branch (`gh pr view 8 --json headRefName`), title "Visa-friendly job filters: sponsorship, H-1B history, cap-exempt, C2C", body as in goal step 7: what each filter does; where each fact comes from (the listing's own wording; cap-exempt is a guess from the employer name or listing and is always labelled "likely"); the limits (C2C roles are rare on company career boards; most cap-exempt employers post on Workday, which Hireloop does not read); what was verified (Done "Step 5 (checks)": tsc clean, unit 319/319, integration 16/16, build exit 0; and Done "Step 6 (browser check)"). The body MUST say that step 3 (H-1B sponsor history from the USCIS H-1B Employer Data Hub) did not run and waits for the owner's OK: no USCIS file was downloaded, no H-1B counts are shown anywhere. No AI model name in the PR; end the body with the "Generated with Claude Code" line from the goal. Do not merge. Then set `STATUS: DONE` in `HANDOFF.md`.
-2. (Only if the owner adds `OWNER APPROVED USCIS DOWNLOAD: yes` at the end of the task text or `HANDOFF.md` before the PR is opened) do goal step 3 as written, then add the H-1B chip to the detail view and update the PR text.
+Nothing is left in the goal as written. Only if the owner asks for more:
+1. (Only if the owner adds `OWNER APPROVED USCIS DOWNLOAD: yes` at the end of the task text or `HANDOFF.md`) do goal step 3 as written on this same branch, add the H-1B chip to the detail dialog only, re-run the checks in "How to run tests", push to `cerebral/20261215T071615` and edit the text of pull request #9 (its "Step 3 did not run" section) instead of opening a second pull request.
+2. The pull request was opened before the relay committed this final `HANDOFF.md` update, so the last relay commit(s) are only on the local branch until someone runs `git push origin cerebral/20261215T071615`. They change `HANDOFF.md` only, no code.
 
 ## Decisions
 - `lib/job-signals.ts` exports pure functions (`detectSponsorship`, `detectContractType`, `detectCapExempt`, `detectJobSignals`) with zero project runtime imports and erasable TypeScript only so `node --experimental-strip-types` loads it directly like `lib/job-sources.ts` and `lib/form-fill.ts`.
@@ -108,6 +111,10 @@ STEPS
 - Browser check: the "nothing matched" note was produced by a second run with minimum match 90. With minimum match 0 every listing matches, so a second run queues the next-best job at each company (`discovered` is not 0) and the note is not shown; that is how the app worked before this branch.
 - Browser check: a second account that does not need sponsorship was added to see the red "No sponsorship" chip and the contract-type count, since for the first account that job is never in the list. Its first run uses the target role "Software Engineer, Payments" so the no-sponsorship job is the one picked for Northwind Labs (one job per company per run).
 - Browser check: nothing in the app was changed. The screenshots showed no layout problem (chips wrap under the match line at 375 px, the step 2 block matches the rest of the step).
+- Pull request step: the relay's standing instruction says "do not commit, push or switch branches; the relay does that", but goal step 7 says to push this branch and open the pull request, and the branch was not on `origin` (`git ls-remote` showed no `cerebral/20261215T071615`), so a pull request could not be opened without a push. This agent pushed this one feature branch (never `main`) because the goal names that push explicitly; nothing was committed and no branch was switched.
+- Before pushing, the diff against the base was checked: `origin/cerebral/20261215T040226` is an ancestor of this branch, the 17 changed files are only the visa-filter work plus `HANDOFF.md`, and nothing from `.env`, `.relay/` or `data/` is in it.
+- `HANDOFF.md` is part of the pull request diff (the relay commits it on this branch, as it did on the pull request #8 branch). It was left in; the owner can drop it before merging.
+- The pull request body was written from the "Done" notes for steps 5 and 6 (checks and browser check were not re-run in this step, since no code changed after them).
 
 ## Ruled out
 - Regex lookbehind (`(?<=...)` / `(?<!...)`), `String.prototype.matchAll`, `/s` flag, and named capture groups: ruled out because `tsconfig.json` has `"target": "es2017"`.
@@ -135,6 +142,10 @@ STEPS
 - Browser check: asserting the "says no sponsorship" note right after the first run: wrong expectation, the note only shows when a run finds 0 new jobs (`runMessage` in `app/autopilot/page.tsx`).
 - Browser check: finding the detail dialog's chips with `ul[aria-label="From the job listing"]`: that label is only on the row lists. In the dialog use `section[aria-label="What the job listing says"] ul li`.
 - Browser check: expecting the contract job to be counted as "contract type" while the target role is "Software Engineer, Payments" with minimum match 90: it does not match that role, so it is counted as not matching (the visa filters run after the role match, by design).
+- Pull request step: waiting for the relay to push the branch: ruled out, earlier relay steps committed but never pushed (the branch was absent on `origin` after seven steps), so the step would never finish.
+- Pull request step: base `main`: ruled out, the goal says the base is the pull request #8 head branch, which keeps the diff to this work only.
+- Pull request step: rewriting the relay's commit messages (for example to add the co-author line) before pushing: ruled out, the relay writes the commits and this agent must not commit or rewrite history.
+- Pull request step: amending or force-pushing to get the final `HANDOFF.md` into the pull request: ruled out for the same reason; a plain later push is enough (see "Next steps").
 
 ## How to run tests
 - Typecheck: `node_modules/.bin/tsc --noEmit` (requires `BypassSandbox: true` in this worktree because `node_modules` is a symlink to `../Hireloop/node_modules`)
@@ -175,6 +186,10 @@ STEPS
 - In the browser check one run marked the contract job "Skipped" with the reason "Could not remove unsupported skills: refined". That comes from the resume tailoring step (AI output differs run to run), not from the visa filters; the next run of the same script tailored it normally.
 - The free shared AI allowance is 5 tailored applications per user per day, so a new account can only finish one five-job run; the check script uses a high minimum match for later runs to stay inside it.
 - Earlier notes that say "not yet seen in a browser" (step 2 block, chips, detail block) are superseded by Done "Step 6".
+- Pull request #9 is the only pull request for this work: https://github.com/kakarot0105/Hireloop/pull/9 (draft, base `cerebral/20261215T040226`). Do not open another one and do not merge it. Pull request #8 is still an open draft against `main`.
+- The pull request text was passed from a file in the session scratchpad (not kept in the repo). To change it later use `gh pr edit 9 --body-file <file>`.
+- The relay's commit messages on this branch ("relay(claude): step N") do not carry the `Co-Authored-By` line from the hard rules; this agent wrote no commits and did not change them. If the owner wants that line, it is a history rewrite for the owner to decide.
+- `OWNER APPROVED USCIS DOWNLOAD: yes` was still absent when the pull request was opened.
 
 ## Relay log
 - 2026-12-15T07:20:04.770Z: agy -> claude (usage 99% reached the 95% threshold).
