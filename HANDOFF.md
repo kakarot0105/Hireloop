@@ -50,10 +50,10 @@ STEPS
   - Checked responsive nav on `/autopilot` at `768px`, `1024px`, and `1280px`: zero horizontal overflow (`docScrollWidth === width`) and zero nav link line wraps (`nav-768.png`, `nav-1024.png`, `nav-1280.png`).
   - Clicked `Run now` on `/autopilot` and observed the run summary (`Run finished: 1 new job found, 1 skipped. 20 applications left in today's limit.`) plus the skipped Northwind Labs job card (`05-autopilot-run-summary.png`).
   - Navigated to `/settings`, typed `DELETE`, clicked `Delete my account and data`, confirmed redirect to `/` signed out (`Sign in` visible) and `/autopilot` redirecting to `/login?next=%2Fautopilot` (`06-settings.png`, `07-after-delete.png`), with 0 console errors, 0 page errors, and 0 5xx responses.
+- Pushed branch `cerebral/20261215T040226` to `origin` and created draft pull request `#8` targeting `main` (`https://github.com/kakarot0105/Hireloop/pull/8`) with title `"Fix what testers found; add privacy page, account deletion and password reset"`, changes by area, verification results, unverified items, migration 008 deploy note, and required footer (no repository files changed; PR not merged).
 
 ## Next steps
-1. Push branch to origin and open ONE draft PR into `main` (without merging), following the exact title/body requirements in Step 5 (`gh pr create --draft --base main --title "Fix what testers found; add privacy page, account deletion and password reset"`, listing changes by area, checks run with results, unverified items: real email through Resend, a real employer site, GitHub and Google sign-in, and that migration 008 runs on deploy; ending with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`).
-2. Set `STATUS: DONE` in `HANDOFF.md`.
+1. Set `STATUS: DONE` in `HANDOFF.md`.
 
 ## Decisions
 - Merged each helper branch as soon as it committed with a clean worktree (`fix-account`, then `fix-ai-limits`, then `fix-truth-checks`).
@@ -62,6 +62,7 @@ STEPS
 - Kept `tests/migration.test.ts` checking `migrations/005_autopilot.sql` (`DEFAULT 80`) and `tests/autopilot.test.ts` explicit `min_ats: 80` fixture intact because neither tests `DEFAULTS.minAts` (migration 008 alters the DB default to 60); added a unit test in `tests/autopilot-validate.test.ts` asserting `DEFAULTS.minAts === 60`.
 - Rendered the "Remove saved key" button in `app/settings/settings-page-client.tsx` whenever `hasAiKey` is true, and displayed a persistent status/alert message (`aiKeyStatus`) below the field after `POST /api/settings` with `{ clearAiApiKey: true }` (and cleared it on `Save Settings`).
 - Ran the Step 4 Playwright E2E suite against the local dev server (`start-e2e.sh` on `:3413` + fixture boards on `:4411`) with target role `Software Engineer` and locations `Remote, Austin`; because every flow, responsive check, and console/network assertion passed with no defects found, made no code edits and did not need to re-run Step 3.
+- Pushed `cerebral/20261215T040226` to `origin` and created draft PR `#8` (`https://github.com/kakarot0105/Hireloop/pull/8`) against `main` via `--body-file` without mentioning any AI model names and without merging.
 
 ## Ruled out
 - (nothing yet)
@@ -79,5 +80,6 @@ STEPS
 - `migrations/008_autopilot_min_ats_default.sql` is already applied to both `hireloop_it_main` and `hireloop_e2e` (`autopilot_settings.min_ats` default is `60`).
 - E2E screenshots are saved under `.relay/screens/` (ignored by git, `git status --short` is clean); both `:3413` (dev server) and `:4411` (fixture server) are stopped.
 - The current branch name and commits can be inspected with `git log --oneline 5143070..HEAD` (remember `BypassSandbox: true` for `git` and `gh` commands if needed).
+- Draft PR `#8` (`https://github.com/kakarot0105/Hireloop/pull/8`) is open from `cerebral/20261215T040226` into `main` (`isDraft: true`); only setting `STATUS: DONE` in `HANDOFF.md` remains.
 
 ## Relay log
