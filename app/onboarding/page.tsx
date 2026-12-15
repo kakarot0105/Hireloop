@@ -6,7 +6,8 @@ import Link from "next/link";
 import { Button, Input, Label, Notice, PageHeader, Panel, Skeleton, Stepper, Textarea } from "@/components/ui";
 import { Checkbox, Select, Switch } from "@/components/autopilot-ui";
 import { extractContacts, splitFullName } from "@/lib/resume-contacts";
-import { LIMITS, answerErrors, sanitizeAnswers } from "@/lib/autopilot-validate";
+import { CONTRACT_FILTERS, LIMITS, answerErrors, asContractFilter, sanitizeAnswers } from "@/lib/autopilot-validate";
+import type { ContractFilter } from "@/lib/autopilot-validate";
 
 type YesNo = "" | "yes" | "no";
 
@@ -53,6 +54,14 @@ const WHAT_IT_DOES = [
   "Fills in the application form and submits it, then emails you a summary each day.",
   "Stops and asks you when a form has a CAPTCHA, a login or a question it cannot answer.",
 ];
+
+// Plain names for the contract-role setting, in the order of CONTRACT_FILTERS.
+const CONTRACT_FILTER_LABELS: Record<ContractFilter, string> = {
+  include_all: "Include all jobs",
+  only_c2c: "Only C2C (corp-to-corp) roles",
+  exclude_c2c: "Leave out C2C roles",
+  exclude_all_contract: "Leave out all contract roles",
+};
 
 function two(n: number): string {
   return String(n).padStart(2, "0");
@@ -171,6 +180,9 @@ export default function OnboardingPage() {
   const [locations, setLocations] = useState("");
   const [remoteOk, setRemoteOk] = useState(true);
   const [exclude, setExclude] = useState("");
+  const [skipNoSponsorship, setSkipNoSponsorship] = useState(true);
+  const [contractFilter, setContractFilter] = useState<ContractFilter>("include_all");
+  const [preferCapExempt, setPreferCapExempt] = useState(false);
 
   // Step 3
   const [answers, setAnswers] = useState<Answers>(EMPTY);
@@ -204,6 +216,9 @@ export default function OnboardingPage() {
         setLocations(s.profile.locations || "");
         setRemoteOk(s.settings.remoteOk);
         setExclude((s.settings.excludeSeniority || []).join(", "));
+        setSkipNoSponsorship(s.settings.skipNoSponsorship !== false);
+        setContractFilter(asContractFilter(s.settings.contractFilter) ?? "include_all");
+        setPreferCapExempt(s.settings.preferCapExempt === true);
         const a = s.settings.answers || {};
         setAnswers({
           ...EMPTY,
@@ -350,6 +365,9 @@ export default function OnboardingPage() {
       locations,
       remoteOk,
       excludeSeniority: exclude,
+      skipNoSponsorship,
+      contractFilter,
+      preferCapExempt,
       answers: {
         ...answers,
         fullName: `${answers.firstName} ${answers.lastName}`.trim(),
@@ -630,6 +648,62 @@ export default function OnboardingPage() {
                     <Input id="exclude" value={exclude} onChange={(e) => setExclude(e.target.value)} placeholder="Senior, Staff, Principal, Manager" />
                     <p className={HINT}>Separated by commas. Leave empty to keep every level.</p>
                   </div>
+                </div>
+
+                <div className="mt-8 border-t border-ctp-surface1 pt-8">
+                  <fieldset className="space-y-6">
+                    <GroupLabel>Visa and contract filters</GroupLabel>
+                    <div className="flex items-center justify-between gap-4 rounded-lg border border-ctp-surface1 bg-ctp-crust/50 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ctp-text">Skip jobs that say they do not sponsor visas</p>
+                        <p className="text-xs text-ctp-subtext0 mt-0.5 leading-relaxed">
+                          Only jobs that say so in the listing are skipped. Jobs that do not mention sponsorship are kept.{" "}
+                          {answers.sponsorship === "yes"
+                            ? "Used because you answered Yes to \"Need visa sponsorship?\"."
+                            : "Used only when you answer Yes to \"Need visa sponsorship?\" in the next step."}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={skipNoSponsorship}
+                        onChange={setSkipNoSponsorship}
+                        label="Skip jobs that say they do not sponsor visas"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="contract-filter">Contract roles</Label>
+                      <Select
+                        id="contract-filter"
+                        value={contractFilter}
+                        onChange={(e) => setContractFilter(asContractFilter(e.target.value) ?? "include_all")}
+                        aria-describedby="contract-filter-hint"
+                      >
+                        {CONTRACT_FILTERS.map((f) => (
+                          <option key={f} value={f}>
+                            {CONTRACT_FILTER_LABELS[f]}
+                          </option>
+                        ))}
+                      </Select>
+                      <p id="contract-filter-hint" className={HINT}>
+                        Read from the wording of each listing. C2C roles are rare on company career pages, so &quot;Only C2C&quot;
+                        can leave very few jobs.
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 rounded-lg border border-ctp-surface1 bg-ctp-crust/50 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ctp-text">Put likely cap-exempt employers first</p>
+                        <p className="text-xs text-ctp-subtext0 mt-0.5 leading-relaxed">
+                          Universities, university hospitals, nonprofit research institutes and government research labs can
+                          often hire on H-1B outside the yearly lottery. Hireloop guesses this from the employer&apos;s name and
+                          the listing, so check it yourself. No job is left out; these are just tried first.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={preferCapExempt}
+                        onChange={setPreferCapExempt}
+                        label="Put likely cap-exempt employers first"
+                      />
+                    </div>
+                  </fieldset>
                 </div>
               </Panel>
             )}
