@@ -2,9 +2,35 @@
 
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { Button, Card, Badge } from "@/components/ui";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Button,
+  EmptyState,
+  Monogram,
+  PageHeader,
+  StatusChip,
+  Textarea,
+  type StatusChipVariant,
+} from "@/components/ui";
+import { Select } from "@/components/autopilot-ui";
 import CareerOpsPanel from "@/components/career-ops-panel";
+import {
+  ACTION,
+  ACTION_ACCENT,
+  GradeMark,
+  ICON,
+  Icon,
+  LABEL,
+  LINK_BUTTON,
+  LINK_BUTTON_PRIMARY,
+  ROW_LIST,
+  RowSkeleton,
+  SectionLabel,
+  ToolsDialog,
+  ToolsPageSkeleton,
+  enter,
+} from "@/components/tools-ui";
 
 interface ScrapedJob {
   id: string;
@@ -24,38 +50,22 @@ interface ScrapedJob {
 }
 
 const STATUSES = [
-  { value: "new", label: "New", color: "default" as const },
-  { value: "saved", label: "Saved", color: "blue" as const },
-  { value: "applied", label: "Applied", color: "green" as const },
-  { value: "interview", label: "Interview", color: "mauve" as const },
-  { value: "offer", label: "Offer 🎉", color: "green" as const },
-  { value: "rejected", label: "Rejected", color: "red" as const },
+  { value: "new", label: "New" },
+  { value: "saved", label: "Saved" },
+  { value: "applied", label: "Applied" },
+  { value: "interview", label: "Interview" },
+  { value: "offer", label: "Offer" },
+  { value: "rejected", label: "Rejected" },
 ];
 
-function scoreColor(
-  score: string | null
-): "green" | "blue" | "yellow" | "peach" | "red" | "default" {
-  if (!score) return "default";
-  const s = score.toUpperCase();
-  if (s === "A") return "green";
-  if (s === "B") return "blue";
-  if (s === "C") return "yellow";
-  if (s === "D") return "peach";
-  if (s === "F") return "red";
-  return "default";
-}
-
-function getStatusBadge(status: string | null, hasTailored: boolean) {
-  if (status === "applied")
-    return { label: "Applied ✓", color: "green" as const };
-  if (status === "interview")
-    return { label: "Interview", color: "mauve" as const };
-  if (status === "offer") return { label: "Offer 🎉", color: "green" as const };
-  if (status === "rejected")
-    return { label: "Rejected", color: "red" as const };
-  if (status === "saved") return { label: "Saved", color: "blue" as const };
-  if (hasTailored) return { label: "Resume Ready", color: "blue" as const };
-  return { label: "Pending", color: "default" as const };
+function getStatusChip(status: string | null, hasTailored: boolean): { status: StatusChipVariant; label: string } {
+  if (status === "applied") return { status: "applied", label: "Applied" };
+  if (status === "interview") return { status: "dry_run", label: "Interview" };
+  if (status === "offer") return { status: "applied", label: "Offer" };
+  if (status === "rejected") return { status: "rejected", label: "Rejected" };
+  if (status === "saved") return { status: "queued", label: "Saved" };
+  if (hasTailored) return { status: "tailored", label: "Resume Ready" };
+  return { status: "skipped", label: "Pending" };
 }
 
 type Tab = "all" | "ready" | "applied" | "interview" | "offer" | "rejected";
@@ -81,6 +91,8 @@ export default function ApplicationsPage() {
     if (!session) return;
     fetchJobs();
   }, [session]);
+
+  const closeView = useCallback(() => setViewJob(null), []);
 
   async function fetchJobs() {
     setLoading(true);
@@ -167,13 +179,7 @@ export default function ApplicationsPage() {
     w.document.close();
   }
 
-  if (isPending) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  if (isPending) return <ToolsPageSkeleton width="max-w-5xl" />;
 
   if (!session) return null;
 
@@ -186,191 +192,196 @@ export default function ApplicationsPage() {
     return true;
   });
 
-  const tabs: { key: Tab; label: string; count: number; emoji: string }[] = [
-    { key: "all", label: "All", count: jobs.length, emoji: "📋" },
+  const tabs: { key: Tab; label: string; count: number }[] = [
+    { key: "all", label: "All", count: jobs.length },
     {
       key: "ready",
       label: "Ready",
       count: jobs.filter((j) => j.has_tailored && !["applied", "interview", "offer", "rejected"].includes(j.status || "")).length,
-      emoji: "📄",
     },
-    { key: "applied", label: "Applied", count: jobs.filter((j) => j.status === "applied").length, emoji: "✅" },
-    { key: "interview", label: "Interview", count: jobs.filter((j) => j.status === "interview").length, emoji: "🎤" },
-    { key: "offer", label: "Offers", count: jobs.filter((j) => j.status === "offer").length, emoji: "🎉" },
-    { key: "rejected", label: "Rejected", count: jobs.filter((j) => j.status === "rejected").length, emoji: "❌" },
+    { key: "applied", label: "Applied", count: jobs.filter((j) => j.status === "applied").length },
+    { key: "interview", label: "Interview", count: jobs.filter((j) => j.status === "interview").length },
+    { key: "offer", label: "Offers", count: jobs.filter((j) => j.status === "offer").length },
+    { key: "rejected", label: "Rejected", count: jobs.filter((j) => j.status === "rejected").length },
   ];
+  const activeTab = tabs.find((t) => t.key === tab);
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Applications</h1>
-          <p className="text-ctp-subtext0 mt-1">
-            Your scraped jobs with tailored resumes — copy, apply, and track
-          </p>
-        </div>
-        {jobs.length > 0 && (
-          <a href="/api/applications/export">
-            <Button size="sm" variant="secondary">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <PageHeader
+        className="animate-enter"
+        eyebrow="Tracker"
+        title="Applications"
+        subtitle="Your scraped jobs with tailored resumes — copy, apply, and track"
+        actions={
+          jobs.length > 0 ? (
+            <a href="/api/applications/export" className={LINK_BUTTON}>
+              <Icon d={ICON.download} />
               Export CSV
-            </Button>
-          </a>
-        )}
-      </div>
+            </a>
+          ) : undefined
+        }
+      />
 
-      {/* Copied Toast */}
+      {/* Copied toast */}
       {copied && (
-        <div className="fixed top-4 right-4 z-50 bg-ctp-green text-ctp-base px-4 py-2 rounded-lg shadow-lg text-sm font-medium animate-pulse">
-          ✓ {copied} copied!
+        <div
+          role="status"
+          className="animate-enter fixed bottom-4 left-4 right-4 z-[80] flex items-center gap-2 rounded-xl border border-ctp-green/45 bg-ctp-mantle px-4 py-3 text-sm font-medium text-ctp-green shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_16px_40px_-12px_rgba(0,0,0,0.7)] sm:left-auto sm:bottom-6 sm:right-6"
+        >
+          <Icon d={ICON.check} />
+          {copied} copied!
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="flex gap-1 mb-6 border-b border-ctp-surface1 overflow-x-auto">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={`px-3 py-2 text-sm font-medium rounded-t-lg transition-colors -mb-px border-b-2 whitespace-nowrap flex items-center gap-1.5 ${
-              tab === t.key
-                ? "border-ctp-mauve text-ctp-mauve"
-                : "border-transparent text-ctp-subtext0 hover:text-ctp-text"
-            }`}
-          >
-            <span>{t.emoji}</span>
-            {t.label}
-            <span className="text-xs bg-ctp-surface1 px-1.5 py-0.5 rounded-full">
-              {t.count}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {loading ? (
-        <div className="flex justify-center py-12">
-          <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-        </div>
-      ) : filtered.length === 0 ? (
-        <Card className="text-center py-12">
-          <p className="text-ctp-subtext0 mb-4">
-            {tab === "all"
-              ? "No jobs yet. Run a search to get started!"
-              : `No ${tab} jobs yet.`}
-          </p>
-          {tab === "all" && (
-            <a href="/search">
-              <Button>Search Jobs →</Button>
-            </a>
-          )}
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((job) => {
-            const badge = getStatusBadge(job.status, job.has_tailored);
+      {/* Filter strip */}
+      <div {...enter(1)} className="animate-enter mt-8">
+        <div
+          role="group"
+          aria-label="Filter applications"
+          className="grid grid-cols-3 gap-1 rounded-xl border border-ctp-surface1 bg-ctp-mantle p-1 shadow-[inset_0_1px_0_0_rgba(205,214,244,0.05)] sm:flex"
+        >
+          {tabs.map((t) => {
+            const active = tab === t.key;
             return (
-              <Card key={job.id} className="!p-4 bg-ctp-surface0/30 hover:bg-ctp-surface0/50 transition-colors">
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-semibold text-ctp-text">
-                        {job.title}
-                      </h3>
-                      {job.score && (
-                        <Badge color={scoreColor(job.score)}>
-                          Score: {job.score}
-                        </Badge>
-                      )}
-                      <Badge color={badge.color}>{badge.label}</Badge>
-                    </div>
-                    <p className="text-sm text-ctp-subtext1 mt-0.5">
-                      {job.company}
-                      {job.location && (
-                        <span className="text-ctp-subtext0">
-                          {" "}
-                          · {job.location}
-                        </span>
-                      )}
-                      {job.salary && (
-                        <span className="text-ctp-green">
-                          {" "}
-                          · {job.salary}
-                        </span>
-                      )}
-                    </p>
-                    {job.applied_at && (
-                      <p className="text-xs text-ctp-subtext0 mt-1">
-                        Applied {new Date(job.applied_at).toLocaleDateString()}
-                      </p>
-                    )}
-                    {job.notes && (
-                      <p className="text-xs text-ctp-subtext0 mt-1 italic border-l-2 border-ctp-surface2 pl-2">
-                        📝 {job.notes}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex gap-2 shrink-0 flex-wrap sm:justify-end items-center w-full sm:w-auto mt-2 sm:mt-0 pt-3 sm:pt-0 border-t border-ctp-surface1 sm:border-0">
-                    {/* View Resume */}
-                    {job.has_tailored && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="flex-1 sm:flex-none"
-                        onClick={() => setViewJob(job)}
-                      >
-                        Resume
-                      </Button>
-                    )}
-
-                    {/* Evaluate */}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)}
-                    >
-                      Evaluate
-                    </Button>
-
-                    {/* Interview Prep */}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        router.push(`/interview-prep?jobId=${encodeURIComponent(job.id)}`)
-                      }
-                    >
-                      Prep
-                    </Button>
-
-                    {/* career-ops */}
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setCareerOpsJob({ url: job.url, company: job.company, title: job.title });
-                        setShowCareerOps(true);
-                      }}
-                    >
-                      ⚡ Apply
-                    </Button>
-
-                    {/* Status Dropdown */}
-                    <select
-                      value={job.status || "new"}
-                      onChange={(e) => updateStatus(job.id, e.target.value)}
-                      className="text-xs px-2 py-1.5 rounded-lg bg-ctp-surface0 border border-ctp-surface1 text-ctp-text focus:outline-none focus:ring-1 focus:ring-ctp-mauve/50"
-                    >
-                      {STATUSES.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </Card>
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTab(t.key)}
+                aria-pressed={active}
+                className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve sm:flex-1 ${
+                  active
+                    ? "bg-ctp-surface0 text-ctp-text shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06)]"
+                    : "text-ctp-subtext0 hover:bg-ctp-base hover:text-ctp-text"
+                }`}
+              >
+                {t.label}
+                <span
+                  className={`font-mono text-xs tabular-nums ${active ? "text-ctp-mauve" : "text-ctp-subtext0"}`}
+                >
+                  {t.count}
+                </span>
+              </button>
             );
           })}
         </div>
-      )}
+      </div>
+
+      <div {...enter(2)} className="animate-enter mt-6">
+        {loading ? (
+          <RowSkeleton rows={4} label="Loading applications" />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={<Icon d={tab === "all" ? ICON.search : ICON.doc} className="h-6 w-6" />}
+            title={tab === "all" ? "No applications yet" : `Nothing under ${activeTab?.label ?? tab}`}
+            description={
+              tab === "all"
+                ? "No jobs yet. Run a search to get started!"
+                : `No ${tab} jobs yet.`
+            }
+            action={
+              tab === "all" ? (
+                <Link href="/search" className={LINK_BUTTON_PRIMARY}>
+                  Search Jobs
+                  <Icon d={ICON.arrow} />
+                </Link>
+              ) : undefined
+            }
+          />
+        ) : (
+          <section aria-labelledby="apps-list">
+            <SectionLabel id="apps-list" className="mb-3">
+              {activeTab?.label ?? "All"} <span className="tabular-nums">({filtered.length})</span>
+            </SectionLabel>
+            <ul className={ROW_LIST}>
+              {filtered.map((job) => {
+                const chip = getStatusChip(job.status, job.has_tailored);
+                return (
+                  <li key={job.id} className="px-4 py-4 transition-colors duration-150 hover:bg-ctp-base/60 sm:px-5 sm:py-5">
+                    <div className="flex items-start gap-3 sm:gap-4">
+                      <Monogram name={job.company} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <h3 className="font-medium text-ctp-text break-words">{job.title}</h3>
+                          <StatusChip status={chip.status} label={chip.label} />
+                        </div>
+                        <p className="mt-0.5 text-sm text-ctp-subtext0 break-words">
+                          <span className="text-ctp-subtext1">{job.company}</span>
+                          {job.location && <> · {job.location}</>}
+                          {job.salary && <span className="text-ctp-green"> · {job.salary}</span>}
+                        </p>
+                        {job.applied_at && (
+                          <p className="mt-1 font-mono text-xs tabular-nums text-ctp-subtext0">
+                            Applied <time dateTime={job.applied_at}>{new Date(job.applied_at).toLocaleDateString()}</time>
+                          </p>
+                        )}
+                        {job.notes && (
+                          <p className="mt-2 flex items-start gap-2 border-l-2 border-ctp-surface2 pl-2.5 text-sm text-ctp-subtext0 break-words">
+                            <Icon d={ICON.note} className="mt-0.5 h-3.5 w-3.5" />
+                            <span className="min-w-0">{job.notes}</span>
+                          </p>
+                        )}
+                      </div>
+                      {job.score && <GradeMark grade={job.score} />}
+                    </div>
+
+                    {/* Full width on phones, aligned under the title from sm up. */}
+                    <div className="mt-3 flex flex-wrap items-center gap-2 sm:pl-14">
+                      {job.has_tailored && (
+                        <button type="button" className={`${ACTION} flex-1 sm:flex-none`} onClick={() => setViewJob(job)}>
+                          <Icon d={ICON.doc} className="h-3.5 w-3.5" />
+                          Resume
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`${ACTION} flex-1 sm:flex-none`}
+                        onClick={() => router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)}
+                      >
+                        <Icon d={ICON.gauge} className="h-3.5 w-3.5" />
+                        Evaluate
+                      </button>
+                      <button
+                        type="button"
+                        className={`${ACTION} flex-1 sm:flex-none`}
+                        onClick={() => router.push(`/interview-prep?jobId=${encodeURIComponent(job.id)}`)}
+                      >
+                        <Icon d={ICON.chat} className="h-3.5 w-3.5" />
+                        Prep
+                      </button>
+                      <button
+                        type="button"
+                        className={`${ACTION_ACCENT} flex-1 sm:flex-none`}
+                        onClick={() => {
+                          setCareerOpsJob({ url: job.url, company: job.company, title: job.title });
+                          setShowCareerOps(true);
+                        }}
+                      >
+                        <Icon d={ICON.bolt} className="h-3.5 w-3.5" />
+                        Apply
+                      </button>
+                      <label className="flex w-full items-center gap-2.5 sm:ml-auto sm:w-auto">
+                        <span className={LABEL}>Status</span>
+                        <Select
+                          value={job.status || "new"}
+                          onChange={(e) => updateStatus(job.id, e.target.value)}
+                          className="flex-1 sm:!w-36 sm:flex-none sm:!min-h-[36px] sm:!py-1.5"
+                        >
+                          {STATUSES.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
 
       {/* Career-Ops Panel */}
       <CareerOpsPanel
@@ -381,216 +392,213 @@ export default function ApplicationsPage() {
 
       {/* Resume Modal */}
       {viewJob && (
-        <div className="fixed inset-0 bg-black/60 flex items-start justify-center z-50 overflow-y-auto py-8">
-          <div className="bg-ctp-surface0 border border-ctp-surface1 rounded-xl w-full max-w-3xl mx-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border-b border-ctp-surface1">
-              <div>
-                <h2 className="font-bold text-lg">
+        <ToolsDialog
+          label={`Tailored resume: ${viewJob.title}`}
+          onClose={closeView}
+          header={
+            <div className="flex min-w-0 items-center gap-3">
+              <Monogram name={viewJob.company} className="hidden sm:inline-flex" />
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-semibold tracking-tight text-ctp-text break-words">
                   {viewJob.title}
                 </h2>
-                <p className="text-sm text-ctp-subtext0">
+                <p className="text-sm text-ctp-subtext0 break-words">
                   {viewJob.company}
                   {viewJob.location && ` · ${viewJob.location}`}
                 </p>
               </div>
-              <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center w-full sm:w-auto mt-3 sm:mt-0 justify-end">
-                <a
-                  href={viewJob.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full sm:w-auto"
-                >
-                  <Button size="sm" className="w-full sm:w-auto">
-                    Apply Now ↗
-                  </Button>
-                </a>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setViewJob(null)}
-                >
-                  ✕
-                </Button>
-              </div>
             </div>
-              <div className="p-4 sm:p-6 space-y-6">
-                {viewJob.tailored_resume && (
-                  <div>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-3 gap-2">
-                      <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
-                        Tailored Resume
-                      </h3>
-                      <div className="flex flex-wrap gap-1.5 w-full sm:w-auto">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          copyToClipboard(viewJob.tailored_resume!, "Resume")
-                        }
-                        className="flex-1 sm:flex-none"
-                      >
-                        {copied === "Resume" ? "✓ Copied!" : "📋 Copy"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          downloadAsPDF(viewJob.tailored_resume!, viewJob.title, viewJob.company)
-                        }
-                      >
-                        📥 PDF
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          downloadAsTxt(viewJob.tailored_resume!, `Resume_${viewJob.company.replace(/\s+/g, "_")}.txt`)
-                        }
-                      >
-                        📄 TXT
-                      </Button>
-                    </div>
+          }
+        >
+          <div className="space-y-8">
+            <a
+              href={viewJob.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${LINK_BUTTON_PRIMARY} w-full sm:w-auto`}
+            >
+              Apply Now
+              <Icon d={ICON.external} />
+            </a>
+
+            {viewJob.tailored_resume && (
+              <section>
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <SectionLabel as="h3" className="flex-1" tone="mauve">
+                    Tailored Resume
+                  </SectionLabel>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() => copyToClipboard(viewJob.tailored_resume!, "Resume")}
+                    >
+                      <Icon d={copied === "Resume" ? ICON.check : ICON.copy} className="h-3.5 w-3.5" />
+                      {copied === "Resume" ? "Copied!" : "Copy"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() => downloadAsPDF(viewJob.tailored_resume!, viewJob.title, viewJob.company)}
+                    >
+                      <Icon d={ICON.download} className="h-3.5 w-3.5" />
+                      PDF
+                    </button>
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() =>
+                        downloadAsTxt(viewJob.tailored_resume!, `Resume_${viewJob.company.replace(/\s+/g, "_")}.txt`)
+                      }
+                    >
+                      <Icon d={ICON.doc} className="h-3.5 w-3.5" />
+                      TXT
+                    </button>
                   </div>
-                  <pre className="whitespace-pre-wrap text-sm bg-ctp-base rounded-lg p-4 border border-ctp-surface1 overflow-x-auto max-h-96 overflow-y-auto">
-                    {viewJob.tailored_resume}
-                  </pre>
                 </div>
-              )}
-              {viewJob.cover_letter && (
-                <div>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-3 gap-2">
-                    <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
-                      Cover Letter
-                    </h3>
-                    <div className="flex flex-wrap gap-1.5 w-full sm:w-auto">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          copyToClipboard(viewJob.cover_letter!, "Cover Letter")
-                        }
-                        className="flex-1 sm:flex-none"
-                      >
-                        {copied === "Cover Letter" ? "✓ Copied!" : "📋 Copy"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          downloadAsPDF(viewJob.cover_letter!, `Cover Letter - ${viewJob.title}`, viewJob.company)
-                        }
-                      >
-                        📥 PDF
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          downloadAsTxt(viewJob.cover_letter!, `CoverLetter_${viewJob.company.replace(/\s+/g, "_")}.txt`)
-                        }
-                      >
-                        📄 TXT
-                      </Button>
-                    </div>
+                <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-ctp-surface1 bg-ctp-base p-4 font-sans text-sm leading-relaxed text-ctp-subtext1 sm:p-5">
+                  {viewJob.tailored_resume}
+                </pre>
+              </section>
+            )}
+
+            {viewJob.cover_letter && (
+              <section>
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <SectionLabel as="h3" className="flex-1" tone="mauve">
+                    Cover Letter
+                  </SectionLabel>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() => copyToClipboard(viewJob.cover_letter!, "Cover Letter")}
+                    >
+                      <Icon d={copied === "Cover Letter" ? ICON.check : ICON.copy} className="h-3.5 w-3.5" />
+                      {copied === "Cover Letter" ? "Copied!" : "Copy"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() =>
+                        downloadAsPDF(viewJob.cover_letter!, `Cover Letter - ${viewJob.title}`, viewJob.company)
+                      }
+                    >
+                      <Icon d={ICON.download} className="h-3.5 w-3.5" />
+                      PDF
+                    </button>
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() =>
+                        downloadAsTxt(viewJob.cover_letter!, `CoverLetter_${viewJob.company.replace(/\s+/g, "_")}.txt`)
+                      }
+                    >
+                      <Icon d={ICON.doc} className="h-3.5 w-3.5" />
+                      TXT
+                    </button>
                   </div>
-                  <pre className="whitespace-pre-wrap text-sm bg-ctp-base rounded-lg p-4 border border-ctp-surface1 overflow-x-auto max-h-96 overflow-y-auto">
+                </div>
+                <div className="border-l-2 border-ctp-mauve/60 pl-4 sm:pl-5">
+                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words font-sans text-[15px] leading-7 text-ctp-subtext1">
                     {viewJob.cover_letter}
                   </pre>
                 </div>
-              )}
+              </section>
+            )}
 
-              {/* Notes Section */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-semibold text-ctp-subtext0 uppercase tracking-wide">
-                    📝 Notes
-                  </h3>
-                  {editingNotes !== viewJob.id && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setEditingNotes(viewJob.id);
-                        setNoteDraft(viewJob.notes || "");
-                      }}
-                    >
-                      {viewJob.notes ? "Edit" : "Add Note"}
-                    </Button>
-                  )}
-                </div>
-                {editingNotes === viewJob.id ? (
-                  <div className="space-y-2">
-                    <textarea
-                      rows={3}
-                      value={noteDraft}
-                      onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="Interview date, contact info, things to remember..."
-                      className="w-full px-3 py-2 rounded-lg bg-ctp-base border border-ctp-surface1 text-ctp-text placeholder:text-ctp-subtext0 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 text-sm"
-                    />
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          saveNotes(viewJob.id, noteDraft);
-                          setViewJob({ ...viewJob, notes: noteDraft });
-                        }}
-                      >
-                        Save Note
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setEditingNotes(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : viewJob.notes ? (
-                  <p className="text-sm text-ctp-subtext1 bg-ctp-base rounded-lg p-3 border border-ctp-surface1 italic">
-                    {viewJob.notes}
-                  </p>
-                ) : (
-                  <p className="text-xs text-ctp-subtext0 italic">
-                    No notes yet — click &quot;Add Note&quot; to save interview
-                    dates, contacts, etc.
-                  </p>
+            {/* Notes */}
+            <section>
+              <div className="mb-3 flex items-center gap-3">
+                <SectionLabel as="h3" className="flex-1">
+                  Notes
+                </SectionLabel>
+                {editingNotes !== viewJob.id && (
+                  <button
+                    type="button"
+                    className={ACTION}
+                    onClick={() => {
+                      setEditingNotes(viewJob.id);
+                      setNoteDraft(viewJob.notes || "");
+                    }}
+                  >
+                    <Icon d={viewJob.notes ? ICON.note : ICON.plus} className="h-3.5 w-3.5" />
+                    {viewJob.notes ? "Edit" : "Add Note"}
+                  </button>
                 )}
               </div>
+              {editingNotes === viewJob.id ? (
+                <div className="space-y-3">
+                  <label htmlFor="job-notes" className="sr-only">
+                    Notes
+                  </label>
+                  <Textarea
+                    id="job-notes"
+                    rows={3}
+                    value={noteDraft}
+                    onChange={(e) => setNoteDraft(e.target.value)}
+                    placeholder="Interview date, contact info, things to remember..."
+                  />
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() => {
+                        saveNotes(viewJob.id, noteDraft);
+                        setViewJob({ ...viewJob, notes: noteDraft });
+                      }}
+                    >
+                      Save Note
+                    </Button>
+                    <Button variant="ghost" onClick={() => setEditingNotes(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : viewJob.notes ? (
+                <p className="whitespace-pre-wrap break-words rounded-xl border border-ctp-surface1 bg-ctp-base p-4 text-sm leading-relaxed text-ctp-subtext1">
+                  {viewJob.notes}
+                </p>
+              ) : (
+                <p className="text-sm text-ctp-subtext0">
+                  No notes yet — click &quot;Add Note&quot; to save interview
+                  dates, contacts, etc.
+                </p>
+              )}
+            </section>
 
-              {/* Quick Actions */}
-              <div className="flex items-center gap-2 pt-4 border-t border-ctp-surface1">
-                <span className="text-sm text-ctp-subtext0">Status:</span>
-                <select
+            {/* Quick Actions */}
+            <div className="flex flex-col gap-3 border-t border-ctp-surface1 pt-5 sm:flex-row sm:items-center">
+              <label className="flex flex-1 items-center gap-3">
+                <span className={LABEL}>Status:</span>
+                <Select
                   value={viewJob.status || "new"}
                   onChange={(e) => {
                     updateStatus(viewJob.id, e.target.value);
                     setViewJob({ ...viewJob, status: e.target.value });
                   }}
-                  className="text-sm px-3 py-1.5 rounded-lg bg-ctp-base border border-ctp-surface1 text-ctp-text focus:outline-none focus:ring-1 focus:ring-ctp-mauve/50"
+                  className="flex-1 sm:!w-44 sm:flex-none"
                 >
                   {STATUSES.map((s) => (
                     <option key={s.value} value={s.value}>
                       {s.label}
                     </option>
                   ))}
-                </select>
-                {viewJob.status !== "applied" && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      updateStatus(viewJob.id, "applied");
-                      setViewJob({ ...viewJob, status: "applied" });
-                    }}
-                  >
-                    ✓ Mark Applied
-                  </Button>
-                )}
-              </div>
+                </Select>
+              </label>
+              {viewJob.status !== "applied" && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    updateStatus(viewJob.id, "applied");
+                    setViewJob({ ...viewJob, status: "applied" });
+                  }}
+                >
+                  <Icon d={ICON.check} />
+                  Mark Applied
+                </Button>
+              )}
             </div>
           </div>
-        </div>
+        </ToolsDialog>
       )}
     </div>
   );
