@@ -35,21 +35,40 @@ STEPS
 8. Then set STATUS: DONE in HANDOFF.md.
 
 ## Done
-(nothing yet)
+- Step 1: Added pure job-text signal detectors (`detectSponsorship`, `detectContractType`, `detectCapExempt`, `detectJobSignals`) in `lib/job-signals.ts` and unit tests in `tests/job-signals.test.ts` (16 tests passing; `tsc --noEmit` and full `npm test` 308/308 passing).
 
 ## Next steps
-(first agent: break the goal into small steps and list them here)
+1. Add visa-friendly filter settings and selection/sorting logic:
+   - Update `lib/autopilot-validate.ts`, `lib/autopilot.ts`, `lib/autopilot-server.ts`, and add migration `migrations/010_visa_filters.sql` for storing: skip-no-sponsorship (default on when user's `sponsorship === 'yes'`), contract filter (`include_all` / `only_c2c` / `exclude_c2c` / `exclude_all_contract`, default `include_all`), and prefer likely cap-exempt employers (default off; sorts likely cap-exempt jobs first).
+   - Count skipped jobs in discovery stats with reasons (`"says no sponsorship"`, `"contract type"`) so the dashboard "why nothing matched" note explains them. Add unit tests.
+2. Add the new settings (plainly worded, server-validated) to onboarding step 2 (`app/onboarding/page.tsx`) and Run Hireloop settings UI (`components/autopilot-ui.tsx` / `app/autopilot/page.tsx`).
+3. H-1B sponsor history: check `HANDOFF.md` for `OWNER APPROVED USCIS DOWNLOAD: yes`. Currently absent — if still absent, skip downloading USCIS data, leave a clear note in `HANDOFF.md` and the PR body that Step 3 waits for the owner's OK; if present, download the latest two FY files from `uscis.gov` into `.relay/data/`, build `data/h1b-employers.json`, and add exact normalized company-name matching + tests.
+4. Show job signal chips on Run Hireloop dashboard rows (max 3 chips per row using shared `StatusChip` styles in `components/ui.tsx`) and full signal details in the application detail view (`"Sponsors visas"` / `"No sponsorship"` / `"Sponsorship not stated"`, `"C2C"` / `"W2 only"` / `"Contract"`, `"Likely cap-exempt (<reason>)"`, and H-1B count if Step 3 ran).
+5. Run all required checks: `node_modules/.bin/tsc --noEmit`, `npm test`, apply any new migration to `hireloop_it_main` and `hireloop_e2e`, `npm run test:integration`, and `next build`.
+6. Browser check: copy `/private/tmp/claude-501/s/657253280647/scratchpad/e2e/fixture-server.mjs` to `.relay/scripts/fixture-server.mjs`, add the two fixture jobs ("we are unable to sponsor visas" and "C2C welcome"), run on port 4412, start the app (`HL_REPO="$(pwd)" HL_PORT=3417 FIXTURE_PORT=4412` if preload supports it, else add an integration test for selection logic), sign up an `@example.test` account needing sponsorship, run, and screenshot the dashboard at 375px and 1280px into `.relay/screens/`.
+7. Push this branch to `origin`, open ONE draft PR targeting PR #8's head branch (`gh pr view 8 --json headRefName`), and set `STATUS: DONE` in `HANDOFF.md`.
 
 ## Decisions
-(none yet)
+- `lib/job-signals.ts` exports pure functions (`detectSponsorship`, `detectContractType`, `detectCapExempt`, `detectJobSignals`) with zero project runtime imports and erasable TypeScript only so `node --experimental-strip-types` loads it directly like `lib/job-sources.ts` and `lib/form-fill.ts`.
+- `CapExemptReason` returns `'university' | 'university hospital' | 'nonprofit research' | 'government lab'` (or `null`) so the UI can render `"Likely cap-exempt (<reason>)"` directly (matching `"Likely cap-exempt (university)"` in Step 4).
+- In `detectSponsorship`, `"no"` patterns are evaluated before `"yes"` patterns so explicit denials (`"not eligible for visa sponsorship"`, `"unable to sponsor"`) and citizenship/clearance requirements always win over positive substrings.
+- In `detectContractType`, non-employment `"contract"` phrases (`"contract negotiation"`, `"smart contract"`, `"Contract Manager"`, `"vendor contracts"`, etc.) are stripped on a working copy before matching contract role signals, and `w2_only` patterns (`"W2 only, no C2C"`, `"no third parties"`) are checked before `c2c`.
+- In `detectCapExempt`, `university hospital` is checked before generic `university` so `"Duke University Hospital"` and `"University of Washington Medical Center"` resolve to `'university hospital'`. Degree-requirement mentions of `"university or college"` in descriptions are ignored unless phrased as employer identity.
 
 ## Ruled out
-(nothing yet)
+- Regex lookbehind (`(?<=...)` / `(?<!...)`), `String.prototype.matchAll`, `/s` flag, and named capture groups: ruled out because `tsconfig.json` has `"target": "es2017"`.
+- Matching bare `sponsor` / `sponsors` / `sponsorship` for `"yes"`, or bare `do not .* sponsorship` for `"no"`: ruled out because they false-positive on `"we do not require sponsorship"` and event/executive sponsor roles.
+- Matching bare `Institute` in company names for `'nonprofit research'`: ruled out because for-profit companies like `"SAS Institute"` would false-positive; require `"Research Institute"` / `"Research Foundation"` or explicit nonprofit research phrasing.
 
 ## How to run tests
-(unknown yet)
+- Typecheck: `node_modules/.bin/tsc --noEmit` (requires `BypassSandbox: true` in this worktree because `node_modules` is a symlink to `../Hireloop/node_modules`)
+- Pure `job-signals` tests (runs inside sandbox): `node --experimental-strip-types --test tests/job-signals.test.ts`
+- All unit tests: `npm test` (requires `BypassSandbox: true` due to symlinked `node_modules`)
 
 ## Notes for the next agent
-(none yet)
+- `OWNER APPROVED USCIS DOWNLOAD: yes` is NOT at the end of `HANDOFF.md`, so Step 3 should be skipped unless the owner adds that line before Step 3 runs.
+- `node_modules` in this worktree is a symlink pointing to `/Users/bulmanik/Documents/GitHub/Hireloop/node_modules`. Commands reading `node_modules` (like `tsc` or `npm test` across all test files) hit sandbox permission errors unless run with `BypassSandbox: true`.
+- Keep all pure `lib/` modules loadable by `node --experimental-strip-types` (no `@/` path aliases, only `import type` for project types, erasable TS only, ES2017 regexes only).
+- Step 2 touchpoints already located: `lib/autopilot.ts` (settings & discovery/selection), `lib/autopilot-validate.ts`, `lib/autopilot-server.ts`, `migrations/` (latest is `009_shared_daily_limits.sql`), `app/onboarding/page.tsx`, `app/autopilot/page.tsx`, `components/autopilot-ui.tsx`.
 
 ## Relay log

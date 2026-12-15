@@ -1,0 +1,231 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  detectCapExempt,
+  detectContractType,
+  detectJobSignals,
+  detectSponsorship,
+} from '../lib/job-signals.ts'
+
+// ---------------------------------------------------------------------------
+// Sponsorship detection
+// ---------------------------------------------------------------------------
+
+test('detectSponsorship: explicit refusal and inability phrases -> no', () => {
+  const cases = [
+    'We will not sponsor visas for this position.',
+    'The company is unable to sponsor work visas at this time.',
+    'We cannot sponsor H-1B visas.',
+    'Employer does not offer visa sponsorship.',
+    'We do not provide immigration sponsorship for this role.',
+    'No visa sponsorship is available.',
+    'Visa sponsorship not available.',
+    'Applicants are not eligible for visa sponsorship.',
+    'We are not offering sponsorship for this opening.',
+  ]
+  for (const desc of cases) {
+    assert.equal(detectSponsorship('Software Engineer', desc), 'no', `expected "no" for: ${desc}`)
+  }
+})
+
+test('detectSponsorship: work authorization without sponsorship phrases -> no', () => {
+  const cases = [
+    'Candidates must be authorized to work in the US without sponsorship now or in the future.',
+    'Must be legally authorized to work in the United States without requiring employer sponsorship.',
+    'Eligible to work without visa sponsorship today or in the future.',
+    'Applicants must not require visa sponsorship.',
+  ]
+  for (const desc of cases) {
+    assert.equal(detectSponsorship('Backend Engineer', desc), 'no', `expected "no" for: ${desc}`)
+  }
+})
+
+test('detectSponsorship: citizenship, green card, and security clearance -> no', () => {
+  const cases = [
+    'US citizens only due to federal contract requirements.',
+    'U.S. citizenship required for this position.',
+    'Green card holders only.',
+    'US citizens and permanent residents only.',
+    'Active security clearance required.',
+    'Must hold an active Top Secret / TS/SCI clearance.',
+    'Requires a DoD Secret clearance.',
+  ]
+  for (const desc of cases) {
+    assert.equal(detectSponsorship('Systems Engineer', desc), 'no', `expected "no" for: ${desc}`)
+  }
+})
+
+test('detectSponsorship: positive sponsorship phrases -> yes', () => {
+  const cases = [
+    'We will sponsor qualified candidates.',
+    'Visa sponsorship available for this role.',
+    'Company provides H-1B sponsorship.',
+    'Open to H-1B transfer candidates.',
+    'H-1B transfers welcome.',
+    'Willing to sponsor work visas for exceptional engineers.',
+    'Candidates are eligible for visa sponsorship.',
+    'Visa sponsorship: yes.',
+  ]
+  for (const desc of cases) {
+    assert.equal(detectSponsorship('Staff Engineer', desc), 'yes', `expected "yes" for: ${desc}`)
+  }
+})
+
+test('detectSponsorship: tricky negatives and neutral descriptions -> unknown', () => {
+  const cases = [
+    'Benefits: 401k match, health insurance; we do not require sponsorship.',
+    'Coordinate with event sponsors and manage corporate sponsor tiers.',
+    'Partner with an executive sponsor on quarterly roadmap reviews.',
+    'We will sponsor community meetups and open-source conferences.',
+    'Must pass background clearance required for hospital onboarding.',
+    'Standard full-stack engineering role building web applications.',
+  ]
+  for (const desc of cases) {
+    assert.equal(detectSponsorship('Product Manager', desc), 'unknown', `expected "unknown" for: ${desc}`)
+  }
+})
+
+test('detectSponsorship: refusal overrides positive substrings', () => {
+  assert.equal(
+    detectSponsorship('Engineer', 'We love global talent, however we are not eligible for visa sponsorship and unable to sponsor.'),
+    'no',
+  )
+})
+
+// ---------------------------------------------------------------------------
+// Contract type detection
+// ---------------------------------------------------------------------------
+
+test('detectContractType: c2c phrases -> c2c', () => {
+  const cases: [string, string][] = [
+    ['Java Developer (C2C)', 'Long-term project, C2C welcome.'],
+    ['Data Engineer', 'Open to Corp-to-Corp candidates.'],
+    ['Cloud Architect', 'Corp 2 Corp or W2 accepted.'],
+  ]
+  for (const [title, desc] of cases) {
+    assert.equal(detectContractType(title, desc), 'c2c', `expected "c2c" for: ${title} / ${desc}`)
+  }
+})
+
+test('detectContractType: w2_only phrases override c2c negation -> w2_only', () => {
+  const cases: [string, string][] = [
+    ['DevOps Engineer', 'W2 only, no C2C, no third parties.'],
+    ['QA Lead', 'Must work on W-2 basis only.'],
+    ['Platform Engineer', 'Corp-to-corp is not accepted for this engagement.'],
+    ['Backend Developer', 'No 3rd party vendors or agencies please.'],
+  ]
+  for (const [title, desc] of cases) {
+    assert.equal(detectContractType(title, desc), 'w2_only', `expected "w2_only" for: ${title} / ${desc}`)
+  }
+})
+
+test('detectContractType: contract roles -> contract', () => {
+  const cases: [string, string][] = [
+    ['Senior Frontend Engineer (Contract)', 'Build React interfaces.'],
+    ['Software Engineer - Contract-to-Hire', '6-month initial engagement.'],
+    ['Product Designer', 'This is a 6-month contract role with possibility of extension.'],
+    ['Security Analyst', 'Employment type: Contract.'],
+    ['Technical Writer', 'Seeking an independent contractor on a 1099 basis.'],
+    ['Freelance Illustrator', 'Freelance role for Q2 campaign.'],
+  ]
+  for (const [title, desc] of cases) {
+    assert.equal(detectContractType(title, desc), 'contract', `expected "contract" for: ${title} / ${desc}`)
+  }
+})
+
+test('detectContractType: tricky negatives stay full_time', () => {
+  const cases: [string, string][] = [
+    ['Deal Desk Specialist', 'Lead contract negotiation and redline SaaS vendor contracts.'],
+    ['Contract Manager', 'Manage contract lifecycle, contract review, and procurement contracts.'],
+    ['Smart Contract Engineer', 'Write Solidity smart contracts for DeFi protocols.'],
+    ['Account Executive', 'Negotiating enterprise contracts and managing client contracts.'],
+    ['Software Engineer', 'Full-time permanent role with equity and benefits.'],
+  ]
+  for (const [title, desc] of cases) {
+    assert.equal(detectContractType(title, desc), 'full_time', `expected "full_time" for: ${title} / ${desc}`)
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Cap-exempt employer detection
+// ---------------------------------------------------------------------------
+
+test('detectCapExempt: universities and colleges -> university', () => {
+  assert.equal(detectCapExempt('Stanford University', 'Research Engineer', ''), 'university')
+  assert.equal(detectCapExempt('Boston College', 'Systems Administrator', ''), 'university')
+  assert.equal(detectCapExempt('Georgia Institute of Technology', 'ML Engineer', ''), 'university')
+  assert.equal(
+    detectCapExempt('State Higher Ed', 'Data Analyst', 'We are a public research university in the Midwest.'),
+    'university',
+  )
+})
+
+test('detectCapExempt: university-affiliated hospitals -> university hospital', () => {
+  assert.equal(detectCapExempt('Duke University Hospital', 'Clinical Data Engineer', ''), 'university hospital')
+  assert.equal(
+    detectCapExempt('University of Washington Medical Center', 'Software Developer', ''),
+    'university hospital',
+  )
+  assert.equal(
+    detectCapExempt(
+      'Mass General Hospital',
+      'Bioinformatics Engineer',
+      'A teaching hospital affiliated with Harvard Medical School.',
+    ),
+    'university hospital',
+  )
+  assert.equal(
+    detectCapExempt('HealthCo', 'Nurse Informaticist', 'We are an academic medical center serving the region.'),
+    'university hospital',
+  )
+})
+
+test('detectCapExempt: nonprofit research institutes -> nonprofit research', () => {
+  assert.equal(detectCapExempt('Allen Research Institute', 'Scientist', ''), 'nonprofit research')
+  assert.equal(detectCapExempt('Simons Research Foundation', 'Engineer', ''), 'nonprofit research')
+  assert.equal(
+    detectCapExempt('BioDiscovery', 'Computational Biologist', 'We are a 501(c)(3) nonprofit research institute.'),
+    'nonprofit research',
+  )
+})
+
+test('detectCapExempt: government research labs -> government lab', () => {
+  assert.equal(detectCapExempt('Argonne National Laboratory', 'HPC Engineer', ''), 'government lab')
+  assert.equal(detectCapExempt('Sandia National Laboratories', 'Software Engineer', ''), 'government lab')
+  assert.equal(detectCapExempt('Naval Research Laboratory', 'Physicist', ''), 'government lab')
+  assert.equal(
+    detectCapExempt('MITRE', 'Security Researcher', 'Operated as a federally funded research and development center (FFRDC).'),
+    'government lab',
+  )
+})
+
+test('detectCapExempt: non-cap-exempt companies and degree mentions -> null', () => {
+  assert.equal(
+    detectCapExempt(
+      'Acme Corp',
+      'Software Engineer',
+      "Bachelor's degree from an accredited university or college required. Join our university recruiting team!",
+    ),
+    null,
+  )
+  assert.equal(detectCapExempt('SAS Institute', 'Product Engineer', 'Enterprise analytics software.'), null)
+  assert.equal(detectCapExempt('Valley Community Hospital', 'IT Specialist', 'Regional outpatient care.'), null)
+  assert.equal(detectCapExempt('Acme Labs', 'Full Stack Engineer', 'Building consumer apps.'), null)
+})
+
+// ---------------------------------------------------------------------------
+// Combined detector
+// ---------------------------------------------------------------------------
+
+test('detectJobSignals: combines sponsorship, contractType, and capExempt', () => {
+  const signals = detectJobSignals({
+    company: 'Broad Research Institute',
+    title: 'Bioinformatics Engineer (Contract)',
+    description: 'Open to H-1B transfer. C2C welcome.',
+  })
+  assert.deepEqual(signals, {
+    sponsorship: 'yes',
+    contractType: 'c2c',
+    capExempt: 'nonprofit research',
+  })
+})
