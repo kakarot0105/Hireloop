@@ -21,6 +21,7 @@ import {
   type StatusLightState,
 } from "@/components/ui";
 import { Switch } from "@/components/autopilot-ui";
+import { countNeedsYou, isTestRun, isTestRunAttempt, needsYou as rowNeedsYou } from "./needs-you";
 
 type Status = "queued" | "tailored" | "applied" | "needs_user" | "skipped" | "failed";
 
@@ -141,7 +142,7 @@ function runMessage(run: RunSummary): string {
   if (run.needsUser) bits.push(`${run.needsUser} ${run.needsUser === 1 ? "needs" : "need"} you`);
   if (run.skipped) bits.push(`${run.skipped} skipped`);
   if (run.failed) bits.push(`${run.failed} failed`);
-  let msg = `Run finished: ${bits.join(", ")}. ${plural(run.remaining, "application")} left in today's limit.`;
+  let msg = `Run finished: ${bits.join(", ")}. ${plural(run.remaining, "application")} left in your daily application limit.`;
   if (run.checked && run.discovered === 0) msg += ` ${discoveryNote(run.checked)}`;
   if (run.boardErrors) msg += ` ${plural(run.boardErrors, "job board")} could not be read.`;
   return msg;
@@ -150,7 +151,7 @@ function runMessage(run: RunSummary): string {
 const LOW_ATS = /^Best possible ATS score \d+ is below your minimum/;
 
 function chipFor(r: Row): StatusChipVariant {
-  if (r.status === "needs_user" && r.dry_run) return "dry_run";
+  if (isTestRunAttempt(r)) return "dry_run";
   switch (r.status) {
     case "applied":
       return "applied";
@@ -177,9 +178,13 @@ function safeUrl(u: string | null): string | null {
   }
 }
 
+// Every row lands in exactly one group. Test runs (dry runs) are stored with
+// status needs_user but need nothing from the user, so they sit with the
+// applications instead of in "Needs you".
 const GROUPS: { key: string; title: string; match: (r: Row) => boolean; empty: string }[] = [
-  { key: "needs", title: "Needs you", match: (r) => r.status === "needs_user" || r.status === "failed", empty: "Nothing is waiting on you." },
+  { key: "needs", title: "Needs you", match: rowNeedsYou, empty: "Nothing is waiting on you." },
   { key: "applied", title: "Applied", match: (r) => r.status === "applied", empty: "No applications sent." },
+  { key: "test", title: "Test runs", match: isTestRunAttempt, empty: "No test runs." },
   { key: "queue", title: "In the queue", match: (r) => r.status === "queued" || r.status === "tailored", empty: "The queue is empty." },
   { key: "skipped", title: "Skipped", match: (r) => r.status === "skipped", empty: "Nothing was skipped." },
 ];
@@ -210,6 +215,25 @@ const ICON = {
   check: "m3.5 8.5 3 3 6-6.5",
   close: "m4 4 8 8M12 4l-8 8",
 };
+
+/**
+ * The free shared-AI allowance as its own small line, so it is never read as
+ * the user's daily application limit (a different number they set themselves).
+ */
+function FreeAiToday({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="mt-2.5 flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-ctp-peach/35 bg-ctp-crust/50 px-2.5 py-1 font-mono text-xs">
+      {/* Separators stay with the words before them, so a wrap never leaves one dangling. */}
+      <span className="uppercase tracking-[0.12em]">
+        Free AI today<span aria-hidden="true"> ·</span>
+      </span>
+      <span>{children},</span>
+      <span>
+        resets <span className="tabular-nums">00:00</span> UTC
+      </span>
+    </span>
+  );
+}
 
 /** One cell per application allowed today: sent, tried in dry run, still free. */
 function SlotBar({ cap, applied, used }: { cap: number; applied: number; used: number }) {
@@ -403,7 +427,7 @@ function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () 
               {shot && (
                 <section>
                   <div className="mb-3 flex items-center justify-between gap-3">
-                    <h3 className={LABEL}>{row?.dry_run ? "Filled form (screenshot)" : "Screenshot"}</h3>
+                    <h3 className={LABEL}>{row && isTestRun(row) ? "Filled form (screenshot)" : "Screenshot"}</h3>
                     <a href={shot} target="_blank" rel="noopener" className={`${LINK} text-sm`}>
                       Open full size
                     </a>
@@ -432,7 +456,8 @@ function rowTime(r: Row): { iso: string; text: string } | null {
 function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResume: (id: string) => void }) {
   const job = safeUrl(r.url);
   const apply = safeUrl(r.apply_url) || job;
-  const needsYou = (r.status === "needs_user" || r.status === "failed") && !r.dry_run;
+  const needsYou = rowNeedsYou(r);
+  const testRun = isTestRunAttempt(r);
   const time = rowTime(r);
 
   const actions = (
@@ -463,7 +488,7 @@ function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResu
       {r.has_screenshot && (
         <a href={`/api/autopilot/file?id=${r.id}&kind=screenshot`} target="_blank" rel="noopener" className={ACTION}>
           <Icon d={ICON.image} className="h-3.5 w-3.5" />
-          {r.dry_run ? "Filled form (screenshot)" : "Screenshot"}
+          {isTestRun(r) ? "Filled form (screenshot)" : "Screenshot"}
         </a>
       )}
     </div>
@@ -498,7 +523,7 @@ function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResu
               ) : (
                 <span className="font-medium break-words">{r.title}</span>
               )}
-              <StatusChip status={chipFor(r)} />
+              <StatusChip status={chipFor(r)} label={testRun ? "Test run" : undefined} />
             </div>
             <p className="mt-0.5 text-sm text-ctp-subtext0 break-words">
               {r.company}
@@ -633,7 +658,9 @@ export default function AutopilotPage() {
   if (!data && !error) return <DashboardSkeleton />;
 
   const busy = running || otherRun;
-  const waiting = data ? data.counts.needsUser + data.counts.failed : 0;
+  // Counted from the rows, not counts.needsUser + counts.failed: the API counts
+  // every needs_user row, test runs included.
+  const waiting = data ? countNeedsYou(data.rows) : 0;
 
   // One sentence of state for the control strip.
   let light: StatusLightState = "idle";
@@ -757,6 +784,12 @@ export default function AutopilotPage() {
                   add a free AI key
                 </Link>{" "}
                 to lift the limit.
+                <FreeAiToday>
+                  <span>
+                    <span className="tabular-nums">{Math.max(0, freeTotal - freeLeft)}</span> of{" "}
+                    <span className="tabular-nums">{freeTotal}</span> used
+                  </span>
+                </FreeAiToday>
               </>
             ) : data.router.sharedLimitReason === "site_daily_cap" ? (
               <>
@@ -765,6 +798,9 @@ export default function AutopilotPage() {
                   add your own free AI key
                 </Link>{" "}
                 to lift the limit.
+                <FreeAiToday>
+                  <span>shared pool full</span>
+                </FreeAiToday>
               </>
             ) : (
               <>
@@ -844,20 +880,29 @@ export default function AutopilotPage() {
                 <div className={`grid gap-6 ${data.isToday && showFree ? "md:grid-cols-2 md:gap-8" : ""}`}>
                   {data.isToday && (
                     <div>
-                      <div className="mb-3 flex items-baseline justify-between gap-3">
-                        <p className={LABEL}>Daily limit {data.dailyCap}</p>
+                      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                        <p className={LABEL}>Your daily application limit</p>
                         <p className="text-sm">
                           <span className="font-display text-2xl font-bold tabular-nums text-ctp-text">{data.capacityLeft}</span>
-                          <span className="text-ctp-subtext0"> left today</span>
+                          <span className="text-ctp-subtext0">
+                            {" "}
+                            of <span className="font-mono tabular-nums">{data.dailyCap}</span> left today
+                          </span>
                         </p>
                       </div>
                       <SlotBar cap={data.dailyCap} applied={data.counts.applied} used={data.counts.used} />
+                      <p className="mt-2 text-xs leading-relaxed text-ctp-subtext0">
+                        Your own setting: how many applications Hireloop may send in a day.{" "}
+                        <Link href="/onboarding?step=4" className={LINK}>
+                          Change it
+                        </Link>
+                      </p>
                     </div>
                   )}
                   {showFree && (
                     <div className={data.isToday ? "md:border-l md:border-ctp-surface1 md:pl-8" : ""}>
-                      <div className="mb-3 flex items-baseline justify-between gap-3">
-                        <p className={LABEL}>Free AI allowance</p>
+                      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                        <p className={LABEL}>Free AI today</p>
                         <p className="text-sm">
                           <span className="font-display text-2xl font-bold tabular-nums text-ctp-text">{freeLeft}</span>
                           <span className="text-ctp-subtext0"> of <span className="font-mono tabular-nums">{freeTotal}</span> left</span>
