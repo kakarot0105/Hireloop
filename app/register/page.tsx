@@ -1,5 +1,11 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
+import {
+  SIGN_UP_UNAVAILABLE,
+  getAuthResponseError,
+  getAuthThrownError,
+  getOAuthResponseError,
+} from '@/lib/auth-error'
 import { AUTH_LINK, AuthDivider, AuthShell, FieldError, OAuthButtons } from '@/components/auth-shell'
 import { Button, Input, Label } from '@/components/ui'
 import Link from 'next/link'
@@ -28,14 +34,16 @@ export default function RegisterPage() {
     setError('')
     try {
       const result = await authClient.signIn.social({ provider, callbackURL: '/auth/continue', newUserCallbackURL: '/onboarding' })
-      if (result?.error) {
-        console.error('OAuth error:', result.error)
-        setError(result.error.message || 'OAuth sign-in failed')
+      const errMsg = getOAuthResponseError(result, 'OAuth sign-in failed', SIGN_UP_UNAVAILABLE)
+      if (errMsg) {
+        if (result?.error) console.error('OAuth error:', result.error)
+        setError(errMsg)
         setLoading(false)
       }
     } catch (err) {
       console.error('OAuth failed:', err)
-      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=%2Fauth%2Fcontinue&newUserCallbackURL=%2Fonboarding`
+      setError(getAuthThrownError(err, SIGN_UP_UNAVAILABLE))
+      setLoading(false)
     }
   }
 
@@ -50,8 +58,9 @@ export default function RegisterPage() {
         password,
         callbackURL: '/onboarding',
       })
-      if (res.error) {
-        setError(res.error.message || 'Registration failed')
+      const errMsg = getAuthResponseError(res, 'Registration failed', SIGN_UP_UNAVAILABLE)
+      if (errMsg) {
+        setError(errMsg)
         setLoading(false)
         return
       }
@@ -59,7 +68,7 @@ export default function RegisterPage() {
       router.push('/onboarding')
       router.refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed')
+      setError(getAuthThrownError(err, SIGN_UP_UNAVAILABLE))
       setLoading(false)
     }
   }

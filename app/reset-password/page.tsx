@@ -1,5 +1,6 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
+import { PASSWORD_RESET_UNAVAILABLE, getAuthResponseError } from '@/lib/auth-error'
 import { AUTH_LINK, AuthResult, AuthShell, FieldError } from '@/components/auth-shell'
 import { Button, Input, Label, Skeleton } from '@/components/ui'
 import Link from 'next/link'
@@ -33,9 +34,13 @@ export default function ResetPasswordPage() {
     setLoading(true)
     try {
       const res = await authClient.resetPassword({ newPassword: password, token })
-      if (res.error) {
-        if (res.error.code === 'INVALID_TOKEN') setToken(null)
-        else setError(res.error.message || 'Could not change the password. Try again.')
+      if (res.error?.code === 'INVALID_TOKEN') {
+        setToken(null)
+        return
+      }
+      const errMsg = getAuthResponseError(res, 'Could not change the password. Try again.', PASSWORD_RESET_UNAVAILABLE)
+      if (errMsg) {
+        setError(errMsg)
         return
       }
       setDone(true)

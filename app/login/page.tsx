@@ -1,5 +1,12 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
+import {
+  SIGN_IN_UNAVAILABLE,
+  SIGN_UP_UNAVAILABLE,
+  getAuthResponseError,
+  getAuthThrownError,
+  getOAuthResponseError,
+} from '@/lib/auth-error'
 import { encodeNext, safeNextPath } from '@/lib/safe-next'
 import { AUTH_LINK, AuthDivider, AuthShell, FieldError, OAuthButtons } from '@/components/auth-shell'
 import { Button, Input, Label } from '@/components/ui'
@@ -38,16 +45,19 @@ export default function LoginPage() {
     setLoading(true)
     setError('')
     const callbackURL = continueUrl(next)
+    const unavailableMessage = isLogin ? SIGN_IN_UNAVAILABLE : SIGN_UP_UNAVAILABLE
     try {
       const result = await authClient.signIn.social({ provider, callbackURL, newUserCallbackURL: '/onboarding' })
-      if (result?.error) {
-        console.error('OAuth error:', result.error)
-        setError(result.error.message || 'OAuth sign-in failed')
+      const errMsg = getOAuthResponseError(result, 'OAuth sign-in failed', unavailableMessage)
+      if (errMsg) {
+        if (result?.error) console.error('OAuth error:', result.error)
+        setError(errMsg)
         setLoading(false)
       }
     } catch (err) {
       console.error('OAuth failed:', err)
-      window.location.href = `/api/auth/sign-in/social?provider=${provider}&callbackURL=${encodeURIComponent(callbackURL)}&newUserCallbackURL=%2Fonboarding`
+      setError(getAuthThrownError(err, unavailableMessage))
+      setLoading(false)
     }
   }
 
@@ -55,26 +65,29 @@ export default function LoginPage() {
     e.preventDefault()
     setLoading(true)
     setError('')
+    const unavailableMessage = isLogin ? SIGN_IN_UNAVAILABLE : SIGN_UP_UNAVAILABLE
     try {
       if (isLogin) {
         const res = await authClient.signIn.email({ email, password })
-        if (res.error) {
-          setError(res.error.message || 'Sign in failed')
+        const errMsg = getAuthResponseError(res, 'Sign in failed', unavailableMessage)
+        if (errMsg) {
+          setError(errMsg)
           setLoading(false)
           return
         }
         window.location.assign(continueUrl(next))
       } else {
         const res = await authClient.signUp.email({ email, password, name, callbackURL: '/onboarding' })
-        if (res.error) {
-          setError(res.error.message || 'Sign up failed')
+        const errMsg = getAuthResponseError(res, 'Sign up failed', unavailableMessage)
+        if (errMsg) {
+          setError(errMsg)
           setLoading(false)
           return
         }
         window.location.assign('/onboarding')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed')
+      setError(getAuthThrownError(err, unavailableMessage))
       setLoading(false)
     }
   }

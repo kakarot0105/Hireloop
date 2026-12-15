@@ -53,9 +53,6 @@ export async function checkDatabaseReachable(
 
   const timeoutPromise = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), effectiveTimeout);
-    if (typeof timer === "object" && timer !== null && "unref" in timer) {
-      timer.unref();
-    }
   });
 
   try {

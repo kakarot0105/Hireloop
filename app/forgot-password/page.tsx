@@ -1,5 +1,6 @@
 'use client'
 import { authClient } from '@/lib/auth-client'
+import { PASSWORD_RESET_UNAVAILABLE, isUnavailableAuthResponse } from '@/lib/auth-error'
 import { AUTH_LINK, AuthResult, AuthShell, FieldError } from '@/components/auth-shell'
 import { Button, Input, Label } from '@/components/ui'
 import Link from 'next/link'
@@ -22,6 +23,7 @@ export default function ForgotPasswordPage() {
       // any reply other than "too many tries" ends in the same message.
       const res = await authClient.requestPasswordReset({ email: email.trim(), redirectTo: '/reset-password' })
       if (res.error?.status === 429) setError('Too many tries. Wait a minute and try again.')
+      else if (isUnavailableAuthResponse(res)) setError(PASSWORD_RESET_UNAVAILABLE)
       else setSent(true)
     } catch {
       setError('Could not send the request. Check your connection and try again.')
