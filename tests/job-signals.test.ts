@@ -294,3 +294,41 @@ test('attachSignals: adds signals from the stored listing and drops the descript
     capExempt: null,
   })
 })
+
+// ---------------------------------------------------------------------------
+// Review fixes
+// ---------------------------------------------------------------------------
+
+test('detectSponsorship: plain "we sponsor visas" -> yes, "never sponsor" -> no', () => {
+  for (const desc of ['We sponsor visas for qualified candidates.', 'Our company sponsors H-1B visas.', 'The company regularly sponsors work visas.']) {
+    assert.equal(detectSponsorship('Engineer', desc), 'yes', desc)
+  }
+  for (const desc of ['We never sponsor visas.', 'We do not sponsor visas.', 'We do not currently sponsor H-1B visas.']) {
+    assert.equal(detectSponsorship('Engineer', desc), 'no', desc)
+  }
+  // "sponsor" in other senses stays unknown.
+  assert.equal(detectSponsorship('Engineer', 'We sponsor local hackathons and meetups.'), 'unknown')
+})
+
+test('detectContractType: managing contractors is not a contract role', () => {
+  for (const [title, desc] of [
+    ['Contractor Management Lead', 'Manage vendor workforce.'],
+    ['Contractor Coordinator', 'Coordinate site safety.'],
+    ['Facilities Manager', 'You will oversee contractors and vendors on site.'],
+    ['Program Manager', 'Responsible for onboarding external contractors.'],
+  ]) {
+    assert.equal(detectContractType(title, desc), 'full_time', `${title} / ${desc}`)
+  }
+  // Real contract roles still count.
+  assert.equal(detectContractType('Software Engineer (Contractor)', ''), 'contract')
+  assert.equal(detectContractType('Data Engineer', 'This is an independent contractor role.'), 'contract')
+})
+
+test('detectCapExempt: for-profit schools and companies named "University" or "College" -> null', () => {
+  for (const company of ['University of Phoenix', 'DeVry University', 'Full Sail University', 'Strayer University', 'College Board', 'CollegeVine', 'Hospital IQ', 'University Tutors Inc', 'College Analytics LLC']) {
+    assert.equal(detectCapExempt(company, 'Engineer', 'We are a private university.'), null, company)
+  }
+  // Real universities still count.
+  assert.equal(detectCapExempt('Stanford University', 'Engineer', ''), 'university')
+  assert.equal(detectCapExempt('Boston College', 'Engineer', ''), 'university')
+})

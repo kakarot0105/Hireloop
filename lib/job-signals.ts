@@ -31,7 +31,7 @@ function normalizeText(value: string): string {
 // sponsorship") and work-auth/clearance blockers override positive substrings.
 // Carefully avoids matching "we do not require sponsorship".
 const SPONSORSHIP_NO_PATTERNS: RegExp[] = [
-  /\b(?:will\s+not|won['’]?t|unable\s+to|cannot|can['’]?t|can\s+not|not\s+able\s+to|does\s+not|doesn['’]?t|do\s+not|don['’]?t|not\s+willing\s+to|not\s+prepared\s+to)\s+(?:(?:currently|presently|at\s+this\s+time)\s+)?(?:(?:provide|offer|support|extend|do|grant)\s+)?(?:any\s+)?(?:(?:visa|work|employment|immigration|h-?1b|o-?1|tn|opt|cpt)\s+)?sponsor(?:ship|ing)?\b/i,
+  /\b(?:will\s+not|won['’]?t|never|unable\s+to|cannot|can['’]?t|can\s+not|not\s+able\s+to|does\s+not|doesn['’]?t|do\s+not|don['’]?t|not\s+willing\s+to|not\s+prepared\s+to)\s+(?:(?:currently|presently|at\s+this\s+time)\s+)?(?:(?:provide|offer|support|extend|do|grant)\s+)?(?:any\s+)?(?:(?:visa|work|employment|immigration|h-?1b|o-?1|tn|opt|cpt)\s+)?sponsor(?:ship|ing)?\b/i,
   /\b(?:not\s+(?:offering|providing|supporting|sponsoring)|no\s+(?:longer\s+)?sponsoring)\s+(?:any\s+)?(?:(?:visa|work|employment|immigration|h-?1b)\s+)?(?:sponsorship|visas?)\b/i,
   /\bno\s+(?:visa|work|employment|immigration|h-?1b)\s+sponsorship\b(?!\s+(?:is\s+)?(?:needed|required))/i,
   /\bno\s+sponsorship\s+(?:available|offered|provided|is\s+available|is\s+offered|is\s+provided|at\s+this\s+time)\b/i,
@@ -57,6 +57,7 @@ const SPONSORSHIP_YES_PATTERNS: RegExp[] = [
   /\bh-?1b\s+transfers?\s+(?:are\s+|is\s+)?(?:welcome|accepted|supported|available|considered|ok|okay)\b/i,
   /\beligible\s+for\s+(?:visa|work|immigration|h-?1b)\s+sponsorship\b/i,
   /\b(?:visa\s+)?sponsorship\s*:\s*yes\b/i,
+  /\b(?:we|the\s+company|our\s+company|the\s+employer|the\s+firm|our\s+firm)\s+(?:(?:do|does|currently|actively|regularly|routinely|proudly)\s+)?sponsors?\s+(?:(?:h-?1b|work|employment|immigration|o-?1|tn)\s+)?visas?\b/i,
 ]
 
 export function detectSponsorship(title: string, description = ''): SponsorshipSignal {
@@ -80,6 +81,8 @@ export function detectSponsorship(title: string, description = ''): SponsorshipS
 // role signals so jobs like "Contract Manager" or "contract negotiation" stay full_time.
 const NON_ROLE_CONTRACT_PATTERNS: RegExp[] = [
   /\bsmart[\s-]+contracts?\b/gi,
+  /\bcontractors?\s+(?:management|manager|coordinator|coordination|compliance|onboarding|relations|safety|oversight|programs?|administration|administrator|liaison|engagement\s+lead)\b/gi,
+  /\b(?:manage|manages|managing|oversee|oversees|overseeing|coordinate|coordinates|coordinating|supervise|supervises|supervising|onboard|onboarding)\s+(?:(?:external|third[\s-]party|outside)\s+)?contractors?\b/gi,
   /\bcontract\s+(?:negotiations?|management|review|drafting|lifecycle|administration|compliance|law|terms|disputes?|renewals?|execution|strategy|governance|operations|ops|analytics)\b/gi,
   /\bcontract\s+(?:manager|administrator|specialist|analyst|negotiator|coordinator|attorney|counsel|lawyer|paralegal|director|lead|officer)\b/gi,
   /\b(?:government|federal|defense|dod|vendor|supplier|client|customer|sales|enterprise|commercial|saas|software|service|procurement|master\s+service|msa|employment|union|labor|collective\s+bargaining)\s+contracts?\b/gi,
@@ -169,6 +172,10 @@ const UNIVERSITY_TEXT_PATTERNS: RegExp[] = [
   /\b(?:h-?1b\s+)?cap[\s-]exempt\s+(?:university|college|institution)\b/i,
 ]
 
+// Names that contain "University", "College" or "Hospital" but are for-profit
+// schools or companies, so they are not H-1B cap-exempt.
+const NOT_CAP_EXEMPT_COMPANY_RE = /\b(?:university\s+of\s+phoenix|devry|full\s+sail|capella\s+university|strayer|walden\s+university|american\s+intercontinental|colorado\s+technical\s+university|national\s+american\s+university|aspen\s+university|ashford\s+university|kaplan|collegis|college\s+board|collegevine|college\s+hunks|hamburger\s+university|hospital\s+iq)\b|\b(?:inc|llc|l\.l\.c|corp|corporation|ltd|limited|plc|gmbh|technologies|holdings)\.?\s*$/i
+
 export function detectCapExempt(
   company: string,
   title = '',
@@ -176,6 +183,7 @@ export function detectCapExempt(
 ): CapExemptReason | null {
   const comp = normalizeText(company || '')
   const text = normalizeText(`${title || ''}\n${description || ''}`)
+  if (comp && NOT_CAP_EXEMPT_COMPANY_RE.test(comp)) return null
 
   // 1. University-affiliated hospital or medical center (checked before generic university)
   if (comp && UNIVERSITY_HOSPITAL_COMPANY_RE.test(comp)) return 'university hospital'
