@@ -19,6 +19,7 @@ import {
   routeChatWith,
   sharedAppsPerDay,
   sharedDailyCap,
+  sharedLimitMessage,
   testKeyWith,
   utcDay,
   validateCustomBaseUrl,
@@ -331,6 +332,94 @@ test('buildSources: owner pool precedes server Groq and LLM7; respects owner Gem
   })
   assert.deepEqual(ids(own), ['u1:openrouter'])
   assert.equal(own[0].shared, undefined)
+})
+
+test('buildSources: skips providers without server or owner key and malformed owner keys', () => {
+  const withoutServerGroq = build([], 0, { GROQ_API_KEY: '   ' })
+  assert.deepEqual(ids(withoutServerGroq), [`${SHARED_OWNER}:llm7`])
+
+  const ownerWithBadAndGood = build([], 0, {}, false, {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'cloudflare', apiKey: 'not-valid-format', baseUrl: null, model: null },
+      { provider: 'cerebras', apiKey: 'cb-owner-key', baseUrl: null, model: null },
+      { provider: 'llm7', apiKey: 'should-ignore', baseUrl: null, model: null },
+    ],
+  })
+  assert.deepEqual(ids(ownerWithBadAndGood), ['owner-1:cerebras', `${SHARED_OWNER}:llm7`])
+})
+
+test('routeChatWith: shared pool rotates through owner keys, then server Groq, then LLM7 last', async () => {
+  const ownerPool = {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'cerebras', apiKey: 'owner-cb', baseUrl: null, model: null },
+      { provider: 'mistral', apiKey: 'owner-ms', baseUrl: null, model: null },
+    ],
+  }
+  const sources = build([], 0, GROQ_ENV, false, ownerPool)
+  assert.deepEqual(ids(sources), [
+    'owner-1:cerebras',
+    'owner-1:mistral',
+    `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
+  ])
+
+  const { store } = memStore()
+  const { impl, calls } = fakeFetch({
+    'api.cerebras.ai': { status: 429, body: { error: { message: 'requests per day (RPD)' } } },
+    'api.mistral.ai': { status: 402, body: {} },
+    'api.groq.com': { status: 429, body: { error: { message: 'daily limit' } } },
+    'api.llm7.io': { status: 200, body: okBody('from llm7') },
+  })
+  const res = await routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ)
+  assert.equal(res.provider, 'llm7')
+  assert.equal(res.text, 'from llm7')
+  assert.equal(res.shared, true)
+  assert.deepEqual(
+    calls.map((c) => new URL(c.url).hostname),
+    ['api.cerebras.ai', 'api.mistral.ai', 'api.groq.com', 'api.llm7.io']
+  )
+})
+
+test('sharedAppsPerDay, sharedDailyCap, checkSharedLimit, and stop messages', () => {
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: '3' }), 3)
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: '0' }), 0)
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: 'bad' }), 5)
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: '-2' }), 5)
+
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: '20' }), 20)
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: '0' }), 0)
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: 'nope' }), 150)
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: '-1' }), 150)
+
+  const env = { HIRELOOP_SHARED_APPS_PER_DAY: '3', HIRELOOP_SHARED_DAILY_CAP: '10' }
+  assert.equal(checkSharedLimit({ userSharedToday: 2, siteSharedToday: 9, env }), null)
+
+  const userHit = checkSharedLimit({ userSharedToday: 3, siteSharedToday: 10, env })
+  assert.equal(userHit?.reason, 'user_daily_limit')
+  assert.equal(userHit?.limit, 3)
+
+  const siteHit = checkSharedLimit({ userSharedToday: 2, siteSharedToday: 10, env })
+  assert.equal(siteHit?.reason, 'site_daily_cap')
+  assert.equal(siteHit?.limit, 10)
+  assert.match(siteHit?.message ?? '', /10 applications/)
+  assert.match(siteHit?.message ?? '', /00:00 UTC/)
+  assert.match(siteHit?.message ?? '', /free AI key/i)
+
+  const singular = sharedLimitMessage('user_daily_limit', 1)
+  assert.match(singular, /1 tailored application\b/)
+  assert.match(singular, /00:00 UTC/)
+  assert.match(singular, /free AI key/i)
+
+  const defaultUserErr = new QuotaExhaustedError('user_daily_limit')
+  assert.match(defaultUserErr.message, /00:00 UTC/)
+  assert.match(defaultUserErr.message, /free AI key/i)
+  const defaultSiteErr = new QuotaExhaustedError('site_daily_cap')
+  assert.match(defaultSiteErr.message, /00:00 UTC/)
+  assert.match(defaultSiteErr.message, /free AI key/i)
 })
 
 test('buildSources: self-hosted sources get the longer local time limit, cloud ones the default', () => {
