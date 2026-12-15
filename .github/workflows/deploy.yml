@@ -28,7 +28,7 @@ jobs:
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           APIFY_API_KEY: ${{ secrets.APIFY_API_KEY }}
-          DATABASE_URL: postgresql://hireloop:${{ secrets.DB_PASSWORD }}@localhost:5432/hireloop
+          DATABASE_URL: postgresql://hireloop:build@localhost:5432/hireloop
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GITHUB_CLIENT_ID: ${{ secrets.GH_CLIENT_ID }}
@@ -64,22 +64,54 @@ jobs:
               npm install -g pm2
             fi
 
-            # Install PostgreSQL if not present
+            # Install PostgreSQL if not present and ensure it is running
             if ! command -v psql &> /dev/null; then
               apt-get install -y postgresql postgresql-contrib
-              systemctl enable postgresql
-              systemctl start postgresql
-              sudo -u postgres psql -c "CREATE USER hireloop WITH PASSWORD '${{ secrets.DB_PASSWORD }}';" 2>/dev/null || true
-              sudo -u postgres psql -c "CREATE DATABASE hireloop OWNER hireloop;" 2>/dev/null || true
             fi
+            systemctl enable postgresql >/dev/null 2>&1 || true
+            systemctl start postgresql
 
+            mkdir -p /var/www/hireloop
             cd /var/www/hireloop
 
-            # Write production env file
+            # Generate a persistent random DB password on the server if missing (mode 600, root only)
+            if [ ! -s /var/www/hireloop/.db_password ]; then
+              (
+                umask 077
+                openssl rand -hex 24 > /var/www/hireloop/.db_password
+              )
+            fi
+            chmod 600 /var/www/hireloop/.db_password
+            DB_PASSWORD="$(tr -d '\r\n' < /var/www/hireloop/.db_password)"
+            if [ -z "$DB_PASSWORD" ]; then
+              echo "::error::/var/www/hireloop/.db_password is empty" >&2
+              exit 1
+            fi
+
+            # Every deploy: ensure the hireloop role and database exist, sync the password,
+            # and verify the database is reachable on localhost:5432.
+            if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='hireloop'" | grep -q 1; then
+              sudo -u postgres psql -v ON_ERROR_STOP=1 -q -c "CREATE ROLE hireloop WITH LOGIN;"
+            fi
+            sudo -u postgres psql -v ON_ERROR_STOP=1 -q -v db_pass="$DB_PASSWORD" << 'EOSQL'
+            ALTER ROLE hireloop WITH LOGIN PASSWORD :'db_pass';
+            EOSQL
+            if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='hireloop'" | grep -q 1; then
+              sudo -u postgres psql -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE hireloop OWNER hireloop;"
+            fi
+            sudo -u postgres psql -v ON_ERROR_STOP=1 -q -c "GRANT CONNECT ON DATABASE hireloop TO hireloop;"
+            if ! PGCONNECT_TIMEOUT=10 PGPASSWORD="$DB_PASSWORD" psql -h localhost -p 5432 -U hireloop -d hireloop -w -q -tAc "SELECT 1" | grep -q 1; then
+              echo "::error::Database hireloop is not reachable on localhost:5432 as user hireloop" >&2
+              exit 1
+            fi
+
+            # Write production env file (mode 600, without logging secrets)
+            OLD_UMASK="$(umask)"
+            umask 077
             cat > .env.production.local << ENVEOF
             BETTER_AUTH_URL=https://hireloop.cloud
             BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}
-            DATABASE_URL=postgresql://hireloop:${{ secrets.DB_PASSWORD }}@localhost:5432/hireloop
+            DATABASE_URL=postgresql://hireloop:${DB_PASSWORD}@localhost:5432/hireloop
             API_KEY_ENCRYPTION_KEY=${{ secrets.API_KEY_ENCRYPTION_KEY }}
             GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
             HIRELOOP_OWNER_EMAIL=${{ secrets.HIRELOOP_OWNER_EMAIL }}
@@ -97,6 +129,8 @@ jobs:
             HIRELOOP_FREE_TIER_LIMITS=production
             NODE_ENV=production
             ENVEOF
+            umask "$OLD_UMASK"
+            chmod 600 .env.production.local
 
             # Install production dependencies
             npm install --omit=dev --legacy-peer-deps

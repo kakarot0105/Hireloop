@@ -28,21 +28,34 @@ HARD RULES.
 - When done: all checks above pass, commit, push this cerebral/... branch to origin (not main, do not open or edit a pull request), and write in HANDOFF.md what was changed, what was verified and what could not be verified without the real server.
 
 ## Done
-(nothing yet)
+- Step 1: Updated `.github/workflows/deploy.yml` so the build step uses dummy `DATABASE_URL: postgresql://hireloop:build@localhost:5432/hireloop` (no `secrets.DB_PASSWORD`), and the VPS server script generates `/var/www/hireloop/.db_password` (`openssl rand -hex 24`, mode 600) if missing/empty, ensures PostgreSQL is running, creates the `hireloop` role and `hireloop` database on every deploy if missing, runs `ALTER ROLE hireloop WITH LOGIN PASSWORD :'db_pass'` as `postgres`, verifies `localhost:5432` TCP reachability as `hireloop`, and writes `.env.production.local` (mode 600) without logging secrets. Verified `bash -n` on extracted server scripts, `tsc --noEmit`, unit tests (272 pass, 0 fail, 20 skipped), and `next build` with dummy `DATABASE_URL`.
 
 ## Next steps
-(first agent: break the goal into small steps and list them here)
+1. Extend `.github/workflows/deploy.yml` (keep the existing GRANT block): extend the "DB check" (connecting as `hireloop` with `APP_DB_URL`) to also read the Better Auth tables (`"user"`, `session`, `account`, `verification`) and print pass or `::warning::` without printing secrets; add a post-pm2-restart check curling local `POST /api/auth/sign-in/email` with an unknown `@example.test` email and printing pass (401) or `::warning::` (500/other); verify `bash -n` on the extracted server script.
+2. Update `app/api/health/route.ts` (`GET /api/health`) to run a real `databaseReachable` check (`SELECT 1` and a read of `"user"` with a short timeout, never exposing error text, paths, or connection strings) and add/update unit tests.
+3. Update login and register error handling (`app/login/page.tsx`, `app/register/page.tsx`, and/or `components/auth-shell.tsx` + a shared helper with unit tests) so 5xx or empty/non-JSON auth responses show a clear message (e.g., `"Sign-in is temporarily unavailable. Please try again in a few minutes."`) while preserving the existing design; verify normal sign-up, sign-in, wrong password, and failure handling in a browser on the local dev server, and run all required checks (`npm test`, `tsc --noEmit`, `test:integration`, `next build`, `bash -n`).
 
 ## Decisions
-(none yet)
+- Replaced `secrets.DB_PASSWORD` in `.github/workflows/deploy.yml`'s `Build app` step with the literal dummy `postgresql://hireloop:build@localhost:5432/hireloop` so Next.js build never sees an empty password in the URL or depends on a missing secret.
+- Passed `$DB_PASSWORD` to `ALTER ROLE` via `psql -v db_pass="$DB_PASSWORD" << 'EOSQL'` (`:'db_pass'`) rather than inline shell interpolation inside `-c "..."` so special characters are safely SQL-quoted by `psql` and the password never appears in SQL command strings.
+- Used `(umask 077 && openssl rand -hex 24 > /var/www/hireloop/.db_password)` and `umask 077` around `.env.production.local` creation (plus `chmod 600`) so neither file is ever briefly world-readable.
+- Installed workspace dependencies via `npm ci --legacy-peer-deps` (`node_modules/` was absent in this fresh worktree; gitignored).
 
 ## Ruled out
-(nothing yet)
+- `psql -v db_pass="$DB_PASSWORD" -c "ALTER ROLE ... :'db_pass';"` was rejected because `psql -c` does not perform `:variable` substitution (only stdin/`-f` does).
+- `npm ci --offline --legacy-peer-deps` failed because `zod-to-json-schema-3.25.2.tgz` was missing from the local `~/.npm` cache; online `npm ci --legacy-peer-deps` succeeded.
 
 ## How to run tests
-(unknown yet)
+- Unit tests: `node --experimental-strip-types --test "tests/**/*.test.ts"` (or `npm test` outside sandbox; inside the sandbox `npm test` exits 255 before running tests, while invoking `node` directly runs all 292 tests: 272 pass, 20 skipped).
+- Typecheck: `node_modules/.bin/tsc --noEmit`
+- Integration: `DATABASE_URL=postgresql://hireloop@127.0.0.1:54329/hireloop_it_verify API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' npm run test:integration`
+- Build (requires network access for `next/font/google` `fonts.googleapis.com`): `NEXT_PUBLIC_APP_URL=http://localhost:3000 BETTER_AUTH_URL=http://localhost:3000 BETTER_AUTH_SECRET='ci-test-secret-min-32-characters-long!!' API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' DATABASE_URL=postgresql://hireloop:hireloop@localhost:5432/hireloop node node_modules/next/dist/bin/next build`
+- Workflow server script syntax check: extract `script` fields from `.github/workflows/deploy.yml` with `ruby -ryaml`, replace `${{ ... }}` with `DUMMY_SECRET`, and pipe to `bash -n`.
 
 ## Notes for the next agent
-(none yet)
+- In this environment, `next build` fetches Google Fonts from `fonts.googleapis.com` and fails in the network-isolated sandbox (`BypassSandbox: true` is needed for `next build`).
+- `psql` is not installed locally on this Mac, so server-script Postgres commands in `.github/workflows/deploy.yml` are validated statically with `bash -n` and YAML parsing; test Postgres is at `127.0.0.1:54329` for `test:integration` and `e2e`.
+- `app/api/health/route.ts` currently returns `databaseConfigured: Boolean(process.env.DATABASE_URL)` without querying Postgres; `lib/db.ts` provides `getPool()`.
+- `app/login/page.tsx` and `app/register/page.tsx` both use `authClient` (`lib/auth-client.ts`) and `FieldError` from `components/auth-shell.tsx`. Check `app/forgot-password` / `app/reset-password` too when reviewing auth form error handling, and keep `components/auth-shell.tsx` design intact.
 
 ## Relay log
