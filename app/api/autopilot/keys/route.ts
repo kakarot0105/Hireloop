@@ -1,0 +1,108 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { getPool } from '@/lib/db'
+import { PROVIDERS } from '@/lib/ai-providers'
+import { deleteUserKey, getRouterState, listKeyStatus, saveUserKey } from '@/lib/ai-router-db'
+import { sessionUser } from '@/lib/autopilot-api'
+import { allowRequest } from '@/lib/autopilot-validate'
+
+export const dynamic = 'force-dynamic'
+
+// Each save makes one test call to a provider, so saves are limited per user.
+const SAVE_LIMIT = 10
+const SAVE_WINDOW_MS = 10 * 60 * 1000
+const saveHits = new Map<string, number[]>()
+
+async function view(userId: string) {
+  const [status, router, opt] = await Promise.all([
+    listKeyStatus(userId),
+    getRouterState(userId),
+    getPool().query('SELECT gemini_opt_in FROM autopilot_settings WHERE user_id = $1', [userId]),
+  ])
+  // Only the fields below leave the server; the key itself never does.
+  return {
+    keys: status.map((s) => ({
+      provider: s.provider,
+      saved: s.hasKey,
+      lastOkAt: s.lastOkAt ? new Date(s.lastOkAt).toISOString() : null,
+      lastError: s.lastError ? String(s.lastError).slice(0, 300) : null,
+    })),
+    router,
+    geminiOptIn: opt.rows[0]?.gemini_opt_in === true,
+  }
+}
+
+export async function GET() {
+  const user = await sessionUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  return NextResponse.json(await view(user.id))
+}
+
+export async function POST(req: NextRequest) {
+  const user = await sessionUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  let body: Record<string, unknown>
+  try {
+    const b = await req.json()
+    body = b && typeof b === 'object' && !Array.isArray(b) ? b : {}
+  } catch {
+    return NextResponse.json({ error: 'Send JSON: { provider, key, baseUrl?, model? }' }, { status: 400 })
+  }
+  const provider = typeof body.provider === 'string' ? body.provider : ''
+  const info = PROVIDERS.find((p) => p.id === provider)
+  if (!info) return NextResponse.json({ error: 'Unknown provider.' }, { status: 400 })
+  if (info.keyless) return NextResponse.json({ error: 'This provider does not use a key.' }, { status: 400 })
+  const key = typeof body.key === 'string' ? body.key : ''
+  if (!key.trim()) return NextResponse.json({ error: 'Paste a key first.' }, { status: 400 })
+
+  if (info.optIn) {
+    const { rows } = await getPool().query('SELECT gemini_opt_in FROM autopilot_settings WHERE user_id = $1', [user.id])
+    if (rows[0]?.gemini_opt_in !== true) {
+      return NextResponse.json({ error: 'Tick the opt-in box first: Google may use free-tier prompts to improve its products.' }, { status: 400 })
+    }
+  }
+  if (!allowRequest(saveHits, user.id, Date.now(), SAVE_LIMIT, SAVE_WINDOW_MS)) {
+    return NextResponse.json({ error: 'Too many key tests. Wait a few minutes and try again.' }, { status: 429 })
+  }
+
+  const result = await saveUserKey(user.id, provider, key, {
+    baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+    model: typeof body.model === 'string' ? body.model : undefined,
+  })
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error || 'The key test failed.', ...(await view(user.id)) }, { status: 400 })
+  }
+  return NextResponse.json({ ok: true, ...(await view(user.id)) })
+}
+
+export async function DELETE(req: NextRequest) {
+  const user = await sessionUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const provider = req.nextUrl.searchParams.get('provider') ?? ''
+  if (!PROVIDERS.some((p) => p.id === provider)) {
+    return NextResponse.json({ error: 'Unknown provider.' }, { status: 400 })
+  }
+  const removed = await deleteUserKey(user.id, provider)
+  return NextResponse.json({ ok: true, removed, ...(await view(user.id)) })
+}
+
+// { geminiOptIn: boolean }
+export async function PUT(req: NextRequest) {
+  const user = await sessionUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: 'Send JSON: { geminiOptIn }' }, { status: 400 })
+  }
+  const optIn = (body as { geminiOptIn?: unknown } | null)?.geminiOptIn
+  if (typeof optIn !== 'boolean') {
+    return NextResponse.json({ error: 'geminiOptIn must be true or false.' }, { status: 400 })
+  }
+  await getPool().query(
+    `INSERT INTO autopilot_settings (user_id, gemini_opt_in) VALUES ($1, $2)
+     ON CONFLICT (user_id) DO UPDATE SET gemini_opt_in = EXCLUDED.gemini_opt_in, updated_at = now()`,
+    [user.id, optIn],
+  )
+  return NextResponse.json({ ok: true, ...(await view(user.id)) })
+}

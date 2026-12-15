@@ -52,3 +52,6 @@ career-ops/reports/*.md
 !career-ops/reports/.gitkeep
 
 
+
+# Autopilot output (tailored PDFs and form screenshots)
+career-ops/output/autopilot/

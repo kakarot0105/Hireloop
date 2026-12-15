@@ -1,0 +1,299 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Badge, Button, Card, Input, Label } from "@/components/ui";
+import { Checkbox, Notice, Spinner } from "@/components/autopilot-ui";
+import { PROVIDERS, type ProviderInfo } from "@/lib/ai-providers";
+
+interface KeyState {
+  provider: string;
+  saved: boolean;
+  lastOkAt: string | null;
+  lastError: string | null;
+}
+
+interface RouterState {
+  hasOwnKeys: boolean;
+  tailoredCount: number;
+  freeApplicationsLeft: number;
+  needsKeys: boolean;
+  usingSharedPool: boolean;
+}
+
+interface KeysView {
+  keys: KeyState[];
+  router: RouterState;
+  geminiOptIn: boolean;
+}
+
+const GOAL = 100;
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** Saved and its last test passed (no error since). */
+function working(k: KeyState | undefined): boolean {
+  return !!k && k.saved && !!k.lastOkAt && !k.lastError;
+}
+
+function ProviderCard({
+  p,
+  state,
+  geminiOptIn,
+  onOptIn,
+  onChange,
+}: {
+  p: ProviderInfo;
+  state: KeyState | undefined;
+  geminiOptIn: boolean;
+  onOptIn: (v: boolean) => Promise<void>;
+  onChange: (v: KeysView) => void;
+}) {
+  const [key, setKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [busy, setBusy] = useState<"" | "save" | "remove">("");
+  const [msg, setMsg] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+
+  const blockedByOptIn = p.optIn && !geminiOptIn;
+
+  async function save() {
+    setBusy("save");
+    setMsg(null);
+    try {
+      const res = await fetch("/api/autopilot/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: p.id, key, ...(p.keyFormat === "custom" ? { baseUrl, model } : {}) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.keys) onChange(data);
+      if (!res.ok) {
+        setMsg({ tone: "error", text: `Not saved. ${data.error || "The key test failed."}` });
+        return;
+      }
+      setKey("");
+      setMsg({ tone: "ok", text: "Key tested and saved." });
+    } catch {
+      setMsg({ tone: "error", text: "Not saved. Check your connection and try again." });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function remove() {
+    setBusy("remove");
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/autopilot/keys?provider=${encodeURIComponent(p.id)}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (data.keys) onChange(data);
+      setMsg(res.ok ? { tone: "ok", text: "Key removed." } : { tone: "error", text: data.error || "Could not remove the key." });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const ok = working(state);
+  return (
+    <Card className={`flex flex-col gap-4 ${ok ? "border-ctp-green/40" : ""}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="font-semibold text-ctp-text">{p.name}</h2>
+          <p className="text-xs text-ctp-subtext0 mt-0.5">
+            {p.keyless
+              ? "Built in, no key needed"
+              : p.appsPerDay > 0
+                ? `About ${p.appsPerDay} applications a day`
+                : "No daily figure published"}
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {p.trainsOnPrompts && <Badge color="peach" size="sm">May train on prompts</Badge>}
+          {ok && <Badge color="green" size="sm">Working</Badge>}
+        </div>
+      </div>
+
+      <p className="text-sm text-ctp-subtext0">{p.note}</p>
+
+      {!p.keyless && (
+        <ol className="text-sm text-ctp-text list-decimal pl-5 space-y-1">
+          {p.steps.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ol>
+      )}
+      {p.signupUrl && (
+        <a href={p.signupUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-ctp-mauve hover:underline w-fit">
+          Get a {p.name.replace(/ \(.*\)$/, "")} key
+        </a>
+      )}
+
+      {!p.keyless && (
+        <>
+          <p className="text-xs text-ctp-subtext0" aria-live="polite">
+            {state?.saved
+              ? [
+                  "Saved",
+                  state.lastOkAt ? `last worked ${fmtDate(state.lastOkAt)}` : "",
+                  state.lastError ? `last error: ${state.lastError}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ")
+              : "No key saved"}
+          </p>
+
+          {p.optIn && (
+            <div className="rounded-lg border border-ctp-peach/30 bg-ctp-peach/10 p-3">
+              <Checkbox id={`optin-${p.id}`} checked={geminiOptIn} onChange={(v) => onOptIn(v)}>
+                I accept that Google may read my resume text to improve its products.
+              </Checkbox>
+              {blockedByOptIn && <p className="text-xs text-ctp-subtext0 mt-2 pl-7">Saving is off until you tick this.</p>}
+            </div>
+          )}
+
+          {p.keyFormat === "custom" && (
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor={`base-${p.id}`}>Base URL</Label>
+                <Input id={`base-${p.id}`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" />
+              </div>
+              <div>
+                <Label htmlFor={`model-${p.id}`}>Model id</Label>
+                <Input id={`model-${p.id}`} value={model} onChange={(e) => setModel(e.target.value)} placeholder="model-name" />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <Label htmlFor={`key-${p.id}`}>{p.keyFormat === "accountId:token" ? "Account ID and token (accountId:token)" : "API key"}</Label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input
+                id={`key-${p.id}`}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                placeholder={state?.saved ? "Paste a new key to replace it" : "Paste your key"}
+                disabled={blockedByOptIn}
+              />
+              <div className="flex gap-2 shrink-0">
+                <Button onClick={save} disabled={!key.trim() || busy !== "" || blockedByOptIn}>
+                  {busy === "save" ? "Testing..." : "Test and save"}
+                </Button>
+                {state?.saved && (
+                  <Button variant="secondary" onClick={remove} disabled={busy !== ""}>
+                    {busy === "remove" ? "Removing..." : "Remove"}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+    </Card>
+  );
+}
+
+export default function KeysPage() {
+  const router = useRouter();
+  const [view, setView] = useState<KeysView | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch("/api/autopilot/keys")
+      .then((r) => {
+        if (r.status === 401) {
+          router.push("/login");
+          return null;
+        }
+        return r.ok ? r.json() : Promise.reject();
+      })
+      .then((d) => d && setView(d))
+      .catch(() => setError("Could not load your keys. Reload the page to try again."));
+  }, [router]);
+
+  async function setOptIn(v: boolean) {
+    const res = await fetch("/api/autopilot/keys", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ geminiOptIn: v }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data.keys) setView(data);
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-5xl mx-auto px-4 py-8">
+        <Notice tone="error">{error}</Notice>
+      </div>
+    );
+  }
+  if (!view) return <Spinner />;
+
+  const byId = new Map(view.keys.map((k) => [k.provider, k]));
+  const perDay = PROVIDERS.filter((p) => !p.keyless && working(byId.get(p.id))).reduce((sum, p) => sum + p.appsPerDay, 0);
+  const pct = Math.min(100, (perDay / GOAL) * 100);
+  const r = view.router;
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <Link href="/autopilot" className="text-sm text-ctp-subtext0 hover:text-ctp-text">
+        Back to Autopilot
+      </Link>
+      <h1 className="text-2xl font-bold mt-2">AI keys</h1>
+      <p className="text-ctp-subtext0 mt-1 max-w-2xl">
+        Autopilot uses free AI services to tailor your resume. Each key is tested before it is saved, stored encrypted, and never
+        shown again.
+      </p>
+
+      <Card className="mt-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <p className="text-3xl font-bold text-ctp-text">
+              {perDay}
+              <span className="text-base font-normal text-ctp-subtext0"> of {GOAL} applications a day</span>
+            </p>
+            <p className="text-sm text-ctp-subtext0 mt-1">Rough total from your working keys. Add more keys to get closer to {GOAL}.</p>
+          </div>
+          <p className="text-sm text-ctp-subtext0">
+            {r.usingSharedPool
+              ? `${r.freeApplicationsLeft} free ${r.freeApplicationsLeft === 1 ? "application" : "applications"} left before you need a key`
+              : r.hasOwnKeys
+                ? "Using your own keys"
+                : "Add a key to keep going"}
+          </p>
+        </div>
+        <div
+          className="mt-4 h-3 rounded-full bg-ctp-surface1 overflow-hidden"
+          role="meter"
+          aria-valuemin={0}
+          aria-valuemax={GOAL}
+          aria-valuenow={perDay}
+          aria-label="Applications a day from your keys"
+        >
+          <div className="h-full rounded-full bg-ctp-green transition-all duration-500" style={{ width: `${pct}%` }} />
+        </div>
+      </Card>
+
+      {r.needsKeys && (
+        <div className="mt-4">
+          <Notice tone="warn">Your two free applications are used. Autopilot is paused until you add a working key below.</Notice>
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-2 gap-4 mt-6">
+        {PROVIDERS.map((p) => (
+          <ProviderCard key={p.id} p={p} state={byId.get(p.id)} geminiOptIn={view.geminiOptIn} onOptIn={setOptIn} onChange={setView} />
+        ))}
+      </div>
+    </div>
+  );
+}

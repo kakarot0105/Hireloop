@@ -1,0 +1,23 @@
+Frontend Engineer, Growth
+Lumen Health · Hybrid, Seattle
+
+Who we are:
+Lumen Health makes appointment booking simple for small clinics.
+
+In this role you will:
+1. Build product features in React and TypeScript, from design to release
+2. Work closely with designers in Figma to ship accessible, responsive UI
+3. Write tests with Jest and Cypress and keep our CI/CD pipeline green
+4. Talk to our Node.js and GraphQL backend through typed clients
+5. Run A/B testing experiments with the growth team
+
+What we're looking for:
+• 3+ years building web apps with React, TypeScript and JavaScript
+• Solid HTML and CSS, including accessibility (WCAG)
+• Experience with GraphQL and REST APIs
+• Testing habits: Jest, Cypress or Playwright
+• Bonus: Kubernetes or Terraform exposure, Next.js
+
+What we offer:
+• Competitive salary and equity
+• Four day office week in Seattle

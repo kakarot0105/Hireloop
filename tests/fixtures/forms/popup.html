@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apply (fixture that opens a popup and an alert on load)</title>
+</head>
+<body>
+<form action="/popup/submit" method="post" enctype="multipart/form-data">
+  <label for="name">Full name *</label><input id="name" name="name" required>
+  <label for="email">Email *</label><input id="email" type="email" name="email" required>
+  <label for="resume">Resume *</label><input id="resume" type="file" name="resume" required>
+  <button type="submit">Submit Application</button>
+</form>
+<script>
+  window.open('/popup-target', '_blank')
+  alert('Welcome!')
+</script>
+</body>
+</html>

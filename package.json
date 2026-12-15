@@ -7,6 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "node --experimental-strip-types --test \"tests/**/*.test.ts\"",
+    "test:integration": "node --experimental-strip-types --import ./tests/helpers/register-alias.mjs --test \"tests/integration/*.itest.ts\"",
     "setup:career-ops": "npm install --prefix career-ops --legacy-peer-deps && npx --prefix career-ops playwright install chromium"
   },
   "dependencies": {

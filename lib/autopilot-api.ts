@@ -1,0 +1,68 @@
+// Shared server helpers for the /api/autopilot/* routes (Phase 5).
+import { headers } from 'next/headers'
+import { auth } from '@/lib/auth'
+import { getPool } from '@/lib/db'
+import { isDryRunEnv } from '@/lib/autopilot'
+import { DEFAULTS } from '@/lib/autopilot-validate'
+import type { StoredAnswers } from '@/lib/form-fill'
+
+export async function sessionUser(): Promise<{ id: string; name: string; email: string } | null> {
+  const session = await auth.api.getSession({ headers: await headers() })
+  if (!session?.user?.id) return null
+  return { id: session.user.id, name: session.user.name || '', email: session.user.email || '' }
+}
+
+export function serverDryRun(): boolean {
+  return isDryRunEnv(process.env)
+}
+
+function list(v: unknown): string[] {
+  let x = v
+  if (typeof x === 'string') {
+    try {
+      x = JSON.parse(x)
+    } catch {
+      return []
+    }
+  }
+  return Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : []
+}
+
+export interface SettingsView {
+  enabled: boolean
+  consentAt: string | null
+  dailyCap: number
+  minAts: number
+  minMatch: number
+  blocklist: string[]
+  answers: StoredAnswers
+  geminiOptIn: boolean
+  remoteOk: boolean
+  excludeSeniority: string[]
+  onboardedAt: string | null
+}
+
+export async function loadSettings(userId: string): Promise<SettingsView> {
+  const { rows } = await getPool().query(
+    `SELECT enabled, consent_at, daily_cap, min_ats, min_match, blocklist, answers, gemini_opt_in,
+            remote_ok, exclude_seniority, onboarded_at
+       FROM autopilot_settings WHERE user_id = $1`,
+    [userId],
+  )
+  const r = rows[0]
+  let answers: StoredAnswers = {}
+  if (r?.answers && typeof r.answers === 'object' && !Array.isArray(r.answers)) answers = r.answers as StoredAnswers
+  return {
+    enabled: r?.enabled === true && !!r?.consent_at,
+    consentAt: r?.consent_at ? new Date(r.consent_at).toISOString() : null,
+    dailyCap: r ? Number(r.daily_cap) : DEFAULTS.dailyCap,
+    minAts: r ? Number(r.min_ats) : DEFAULTS.minAts,
+    minMatch: r ? Number(r.min_match) : DEFAULTS.minMatch,
+    blocklist: list(r?.blocklist),
+    answers,
+    geminiOptIn: r?.gemini_opt_in === true,
+    remoteOk: r ? r.remote_ok !== false : true,
+    excludeSeniority: list(r?.exclude_seniority),
+    onboardedAt: r?.onboarded_at ? new Date(r.onboarded_at).toISOString() : null,
+  }
+}
