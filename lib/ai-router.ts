@@ -53,13 +53,32 @@ export interface Candidate {
   tier: Tier
 }
 
+export type QuotaReason =
+  | 'needs_keys'
+  | 'user_daily_limit'
+  | 'site_daily_cap'
+  | 'all_exhausted'
+  | 'busy'
+  | 'key_rejected'
+
+export function sharedLimitMessage(reason: 'user_daily_limit' | 'site_daily_cap', limit: number): string {
+  if (reason === 'user_daily_limit') {
+    return `You have used today's free allowance of ${limit} tailored ${limit === 1 ? 'application' : 'applications'} on the shared AI services. It resets at 00:00 UTC; add a free AI key to lift the limit.`
+  }
+  return `Today's shared free AI allowance across Hireloop (${limit} applications) is full. It resets at 00:00 UTC; add your own free AI key to lift the limit.`
+}
+
 export class QuotaExhaustedError extends Error {
-  reason: 'needs_keys' | 'all_exhausted' | 'busy' | 'key_rejected'
-  constructor(reason: 'needs_keys' | 'all_exhausted' | 'busy' | 'key_rejected', message?: string) {
+  reason: QuotaReason
+  constructor(reason: QuotaReason, message?: string) {
     super(
       message ||
         (reason === 'needs_keys'
           ? 'No AI keys available: add a free API key to keep going.'
+          : reason === 'user_daily_limit'
+          ? "You have used today's free allowance on the shared AI services. It resets at 00:00 UTC; add a free AI key to lift the limit."
+          : reason === 'site_daily_cap'
+          ? "Today's shared free AI allowance across Hireloop is full. It resets at 00:00 UTC; add your own free AI key to lift the limit."
           : reason === 'busy'
           ? 'AI services are busy right now; your request stays queued.'
           : reason === 'key_rejected'
@@ -130,7 +149,48 @@ export interface OwnerPool {
   geminiOptIn: boolean
 }
 
-export const FREE_APPLICATIONS = 2
+export const DEFAULT_SHARED_APPS_PER_DAY = 5
+export const DEFAULT_SHARED_DAILY_CAP = 150
+
+function intEnv(env: Record<string, string | undefined>, name: string, def: number): number {
+  const raw = env[name]
+  if (raw === undefined || raw.trim() === '') return def
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def
+}
+
+export function sharedAppsPerDay(env: Record<string, string | undefined>): number {
+  return intEnv(env, 'HIRELOOP_SHARED_APPS_PER_DAY', DEFAULT_SHARED_APPS_PER_DAY)
+}
+
+export function sharedDailyCap(env: Record<string, string | undefined>): number {
+  return intEnv(env, 'HIRELOOP_SHARED_DAILY_CAP', DEFAULT_SHARED_DAILY_CAP)
+}
+
+export function checkSharedLimit(input: {
+  userSharedToday: number
+  siteSharedToday?: number
+  env: Record<string, string | undefined>
+}): { reason: 'user_daily_limit' | 'site_daily_cap'; limit: number; message: string } | null {
+  const perDay = sharedAppsPerDay(input.env)
+  const siteCap = sharedDailyCap(input.env)
+  const siteUsed = input.siteSharedToday ?? 0
+  if (input.userSharedToday >= perDay) {
+    return {
+      reason: 'user_daily_limit',
+      limit: perDay,
+      message: sharedLimitMessage('user_daily_limit', perDay),
+    }
+  }
+  if (siteUsed >= siteCap) {
+    return {
+      reason: 'site_daily_cap',
+      limit: siteCap,
+      message: sharedLimitMessage('site_daily_cap', siteCap),
+    }
+  }
+  return null
+}
 
 function envId(id: string): string {
   return id.toUpperCase().replace(/[^A-Z0-9]/g, '_')
@@ -234,20 +294,21 @@ function withV1(url: string): string {
 /**
  * The source list for one user, in the order they are tried:
  * OmniRoute (when OMNIROUTE_URL is set), then either the user's own keys or,
- * while they have none and fewer than FREE_APPLICATIONS tailored applications,
- * the shared pool (owner's saved keys, then the server GROQ_API_KEY, then
- * keyless providers last), then Ollama (when OLLAMA_URL is set).
+ * while they have none and are within today's per-user and site-wide shared
+ * limits, the shared pool (owner's saved keys, then the server GROQ_API_KEY,
+ * then keyless providers last), then Ollama (when OLLAMA_URL is set).
  */
 export function buildSources(input: {
   providers: ProviderInfo[]
   userId: string
   userKeys: UserKey[]
-  tailoredCount: number
+  userSharedToday: number
+  siteSharedToday?: number
   geminiOptIn: boolean
   env: Record<string, string | undefined>
   ownerPool?: OwnerPool | null
 }): Source[] {
-  const { userId, userKeys, tailoredCount, geminiOptIn, env, ownerPool } = input
+  const { userId, userKeys, geminiOptIn, env, ownerPool } = input
   const providers = applyEnvOverrides(input.providers, env)
   const out: Source[] = []
 
@@ -277,9 +338,10 @@ export function buildSources(input: {
     if (s) own.push(s)
   }
 
+  const limitHit = own.length === 0 ? checkSharedLimit(input) : null
   if (own.length > 0) {
     out.push(...own)
-  } else if (tailoredCount < FREE_APPLICATIONS) {
+  } else if (!limitHit) {
     if (ownerPool) {
       for (const p of providers) {
         if (p.optIn && !ownerPool.geminiOptIn) continue
@@ -523,6 +585,7 @@ export interface ChatResult {
   provider: string
   model: string
   truncated: boolean
+  shared: boolean
 }
 
 export interface RouterDeps {
@@ -537,6 +600,8 @@ export interface RouterDeps {
   checkHost?: (hostname: string) => Promise<void>
   /** Injectable sleep for testing; defaults to setTimeout-based delay. */
   sleep?: (ms: number) => Promise<void>
+  /** Set when the shared pool was withheld because a daily allowance or cap was reached. */
+  sharedLimit?: { reason: 'user_daily_limit' | 'site_daily_cap'; message: string } | null
 }
 
 /** YYYY-MM-DD in UTC. */
@@ -575,7 +640,12 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
   const cooldowns = deps.cooldowns ?? new Map<string, number>()
   const { store, sources } = deps
 
-  if (sources.length === 0) throw new QuotaExhaustedError('needs_keys')
+  if (sources.length === 0) {
+    if (deps.sharedLimit) {
+      throw new QuotaExhaustedError(deps.sharedLimit.reason, deps.sharedLimit.message)
+    }
+    throw new QuotaExhaustedError('needs_keys')
+  }
 
   const day = utcDay(now())
   const owners = Array.from(new Set(sources.map((s) => s.owner)))
@@ -669,6 +739,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
           provider: source.provider,
           model,
           truncated: choice?.finish_reason === 'length',
+          shared: isShared(source),
         }
       }
       failures.push(`${labelForError(source)}: empty reply`)
@@ -756,7 +827,14 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
               if (s.owner !== SHARED && store.noteKeyResult) {
                 await quietly(store.noteKeyResult(s.owner, s.provider, true, null))
               }
-              return { text: content2, tokens: tokens2, provider: s.provider, model: m, truncated: choice2?.finish_reason === 'length' }
+              return {
+                text: content2,
+                tokens: tokens2,
+                provider: s.provider,
+                model: m,
+                truncated: choice2?.finish_reason === 'length',
+                shared: isShared(s),
+              }
             }
             continue
           }

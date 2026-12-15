@@ -440,7 +440,8 @@ interface HarnessOpts {
   captcha?: boolean
   /** Result after the answer callback returned fills. Default: a dry run. */
   afterFill?: () => Partial<SubmitResult>
-  chat?: (req: AutopilotChatRequest) => Promise<{ text: string; tokens: number }>
+  chat?: (req: AutopilotChatRequest) => Promise<{ text: string; tokens: number; shared?: boolean }>
+  classifyAiError?: (e: unknown) => Deps['classifyAiError'] extends (e: infer _E) => infer R ? R : never
   formAnswer?: string
   env?: Record<string, string | undefined>
   now?: () => Date
@@ -463,7 +464,7 @@ function harness(opts: HarnessOpts = {}, store = new MemStore()): Harness {
       if (req.task === 'form_answer') return { text: opts.formAnswer ?? JSON.stringify([GOOD_ANSWER]), tokens: 5 }
       return { text: TAILOR_REPLY, tokens: 100 }
     },
-    classifyAiError: (e) => (e instanceof FakeQuota ? 'quota' : 'other'),
+    classifyAiError: opts.classifyAiError ?? ((e) => (e instanceof FakeQuota ? 'quota' : 'other')),
     renderPdf: async ({ outputPath }) => {
       h.renders.push(outputPath)
       files.add(outputPath)
@@ -1002,4 +1003,27 @@ test('runTickWith isolates a failing user and respects the time budget', async (
   const t2 = await runTickWith(h.deps)
   assert.equal(t2.budgetExhausted, true)
   assert.ok(t2.started < 2)
+})
+
+test('shared daily limit sets tailored_shared and stops cleanly with message', async () => {
+  let calls = 0
+  const msg = "You have used today's free allowance of 1 tailored application on the shared AI services. It resets at 00:00 UTC; add a free AI key to lift the limit."
+  const h = harness({
+    chat: async () => {
+      calls++
+      if (calls === 1) return { text: TAILOR_REPLY, tokens: 50, shared: true }
+      throw new FakeQuota(msg)
+    },
+    classifyAiError: (e) => (e instanceof FakeQuota ? 'user_daily_limit' : 'other'),
+  })
+  h.store.rows.push(makeRow({ company: 'A', status: 'queued', match_score: 95 }))
+  h.store.rows.push(makeRow({ company: 'B', status: 'queued', match_score: 85 }))
+  const r = await runForUserWith(h.deps, USER)
+  assert.equal(r.tailored, 1)
+  assert.equal(r.stopped, 'user_daily_limit')
+  assert.equal(r.stoppedMessage, msg)
+  assert.ok(h.store.rows[0].tailored_at instanceof Date)
+  assert.equal(h.store.rows[0].tailored_shared, true)
+  assert.equal(h.store.rows[1].status, 'queued')
+  assert.equal(h.store.rows[1].tailored_at, undefined)
 })

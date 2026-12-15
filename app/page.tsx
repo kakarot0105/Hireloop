@@ -119,13 +119,15 @@ export default function LandingPage() {
           <div>
             <dl className="divide-y divide-ctp-surface1 border-y border-ctp-surface1">
               <div className="grid gap-1 py-6 sm:grid-cols-[11rem_1fr] sm:gap-6">
-                <dt className="font-semibold text-ctp-green">First two applications</dt>
-                <dd className="leading-relaxed text-ctp-text">Work with no setup at all.</dd>
+                <dt className="font-semibold text-ctp-green">Up to 5 a day free</dt>
+                <dd className="leading-relaxed text-ctp-text">
+                  Tailored applications work with no setup at all on shared free AI services (resets daily at 00:00 UTC).
+                </dd>
               </div>
               <div className="grid gap-1 py-6 sm:grid-cols-[11rem_1fr] sm:gap-6">
-                <dt className="font-semibold text-ctp-blue">After that</dt>
+                <dt className="font-semibold text-ctp-blue">Lift the limit</dt>
                 <dd className="leading-relaxed text-ctp-text">
-                  You paste your own free AI keys once. Providers such as Groq, OpenRouter and NVIDIA give free keys.
+                  Paste your own free AI keys once. Providers such as Groq, Cerebras, OpenRouter and NVIDIA give free keys.
                 </dd>
               </div>
             </dl>

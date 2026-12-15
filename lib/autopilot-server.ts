@@ -52,11 +52,11 @@ const LOCK_NAMESPACE = 0x41505431
 
 const ROW_COLUMNS = `id::text AS id, user_id, job_id, company, title, location, url, apply_url, ats, description,
   status, reason, match_score, ats_score, tries, resume_md, cover_note, pdf_path, screenshot_path,
-  tokens_used, created_at, updated_at, applied_at, attempted_at, dry_run`
+  tokens_used, created_at, updated_at, applied_at, attempted_at, dry_run, tailored_at, tailored_shared`
 
 const PATCHABLE: (keyof RowPatch)[] = [
   'status', 'reason', 'ats_score', 'tries', 'resume_md', 'cover_note', 'pdf_path',
-  'screenshot_path', 'tokens_used', 'applied_at', 'attempted_at', 'dry_run',
+  'screenshot_path', 'tokens_used', 'applied_at', 'attempted_at', 'dry_run', 'tailored_at', 'tailored_shared',
 ]
 
 function parseJson(v: unknown): unknown {
@@ -110,6 +110,8 @@ function toRow(r: Record<string, unknown>): AppRow {
     applied_at: r.applied_at ? new Date(r.applied_at as string | Date) : null,
     attempted_at: r.attempted_at ? new Date(r.attempted_at as string | Date) : null,
     dry_run: r.dry_run === true,
+    tailored_at: r.tailored_at ? new Date(r.tailored_at as string | Date) : null,
+    tailored_shared: r.tailored_shared === true,
   }
 }
 
@@ -343,6 +345,8 @@ export function autopilotPaths(careerOpsPath: string, row: Pick<AppRow, 'id' | '
 export function classifyAiError(e: unknown): AiErrorKind {
   if (e instanceof QuotaExhaustedError) {
     if (e.reason === 'needs_keys') return 'needs_keys'
+    if (e.reason === 'user_daily_limit') return 'user_daily_limit'
+    if (e.reason === 'site_daily_cap') return 'site_daily_cap'
     if (e.reason === 'busy') return 'busy'
     if (e.reason === 'key_rejected') return 'key_rejected'
     return 'quota'
@@ -425,7 +429,7 @@ export function buildDeps(overrides: Partial<Deps> = {}): Deps {
     tailor: tailorForJob,
     chat: async (userId, req) => {
       const r = await routeChat({ userId, task: req.task, system: req.system, user: req.user, maxTokens: req.maxTokens })
-      return { text: r.text, tokens: r.tokens }
+      return { text: r.text, tokens: r.tokens, shared: r.shared }
     },
     classifyAiError,
     renderPdf: ({ resumeMd, name, outputPath }) =>

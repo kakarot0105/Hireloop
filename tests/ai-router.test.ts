@@ -7,14 +7,18 @@ import assert from 'node:assert/strict'
 import { PROVIDERS, SHARED_OWNER } from '../lib/ai-providers.ts'
 import {
   AiUnavailableError,
-  FREE_APPLICATIONS,
+  DEFAULT_SHARED_APPS_PER_DAY,
+  DEFAULT_SHARED_DAILY_CAP,
   QuotaExhaustedError,
   applyEnvOverrides,
   buildSources,
+  checkSharedLimit,
   classifyFailure,
   isPrivateAddress,
   pickCandidates,
   routeChatWith,
+  sharedAppsPerDay,
+  sharedDailyCap,
   testKeyWith,
   utcDay,
   validateCustomBaseUrl,
@@ -167,18 +171,30 @@ const GROQ_ENV = { GROQ_API_KEY: 'server-groq-key' }
 
 function build(
   userKeys: UserKey[],
-  tailoredCount: number,
+  userSharedToday: number,
   env: Record<string, string | undefined> = GROQ_ENV,
   geminiOptIn = false,
-  ownerPool: { ownerId: string; keys: UserKey[]; geminiOptIn: boolean } | null = null
+  ownerPool: { ownerId: string; keys: UserKey[]; geminiOptIn: boolean } | null = null,
+  siteSharedToday = 0
 ) {
-  return buildSources({ providers: PROVIDERS, userId: 'u1', userKeys, tailoredCount, geminiOptIn, env, ownerPool })
+  return buildSources({
+    providers: PROVIDERS,
+    userId: 'u1',
+    userKeys,
+    userSharedToday,
+    siteSharedToday,
+    geminiOptIn,
+    env,
+    ownerPool,
+  })
 }
 
 const ids = (s: Source[]) => s.map((x) => `${x.owner}:${x.provider}`)
 
-test('buildSources: no keys and 0 or 1 tailored = shared pool, server Groq before keyless last', () => {
-  for (const n of [0, 1]) {
+test('buildSources: no keys and under daily shared limit = shared pool, server Groq before keyless last', () => {
+  assert.equal(DEFAULT_SHARED_APPS_PER_DAY, 5)
+  assert.equal(DEFAULT_SHARED_DAILY_CAP, 150)
+  for (const n of [0, 1, 4]) {
     const s = build([], n)
     assert.deepEqual(ids(s), [`${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
     assert.equal(s[0].apiKey, 'server-groq-key')
@@ -187,15 +203,37 @@ test('buildSources: no keys and 0 or 1 tailored = shared pool, server Groq befor
   assert.deepEqual(ids(build([], 0, {})), [`${SHARED_OWNER}:llm7`])
 })
 
-test('buildSources: no keys and 2 tailored = nothing, routeChatWith says needs_keys', async () => {
-  assert.equal(FREE_APPLICATIONS, 2)
-  const s = build([], 2)
-  assert.deepEqual(s, [])
+test('buildSources: no keys at daily allowance or site cap = nothing, routeChatWith reports limit & reset', async () => {
+  assert.equal(sharedAppsPerDay({}), 5)
+  assert.equal(sharedDailyCap({}), 150)
+  const sUser = build([], 5)
+  assert.deepEqual(sUser, [])
+  const userLimit = checkSharedLimit({ userSharedToday: 5, siteSharedToday: 0, env: GROQ_ENV })
+  assert.ok(userLimit)
+  assert.equal(userLimit.reason, 'user_daily_limit')
+  assert.match(userLimit.message, /00:00 UTC/)
+  assert.match(userLimit.message, /free AI key/i)
+
   const { store } = memStore()
   const { impl, calls } = fakeFetch({})
   await assert.rejects(
-    routeChatWith({ sources: s, store, fetchImpl: impl, now: fixedNow }, REQ),
-    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'needs_keys'
+    routeChatWith({ sources: sUser, store, fetchImpl: impl, now: fixedNow, sharedLimit: userLimit }, REQ),
+    (e: unknown) =>
+      e instanceof QuotaExhaustedError &&
+      e.reason === 'user_daily_limit' &&
+      /00:00 UTC/.test(e.message) &&
+      /free AI key/i.test(e.message)
+  )
+
+  const sSite = build([], 0, GROQ_ENV, false, null, 150)
+  assert.deepEqual(sSite, [])
+  const siteLimit = checkSharedLimit({ userSharedToday: 0, siteSharedToday: 150, env: GROQ_ENV })
+  assert.ok(siteLimit)
+  assert.equal(siteLimit.reason, 'site_daily_cap')
+  assert.match(siteLimit.message, /00:00 UTC/)
+  await assert.rejects(
+    routeChatWith({ sources: sSite, store, fetchImpl: impl, now: fixedNow, sharedLimit: siteLimit }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'site_daily_cap' && /00:00 UTC/.test(e.message)
   )
   assert.equal(calls.length, 0)
 })
@@ -205,8 +243,8 @@ test('buildSources: own keys = own keys only, in PROVIDERS order, never the shar
     { provider: 'openrouter', apiKey: 'or-key', baseUrl: null, model: null },
     { provider: 'groq', apiKey: 'my-groq', baseUrl: null, model: null },
   ]
-  for (const n of [0, 1, 5]) {
-    const s = build(keys, n)
+  for (const n of [0, 1, 5, 10]) {
+    const s = build(keys, n, GROQ_ENV, false, null, 200)
     assert.deepEqual(ids(s), ['u1:groq', 'u1:openrouter'])
     assert.equal(s[0].apiKey, 'my-groq')
     assert.deepEqual(s[0].extraBody, { reasoning_effort: 'low' })
@@ -217,8 +255,8 @@ test('buildSources: Gemini key used only with the opt-in', () => {
   const keys: UserKey[] = [{ provider: 'gemini', apiKey: 'g-key', baseUrl: null, model: null }]
   // Without opt-in the key is not usable, so the user is still on the shared pool.
   assert.deepEqual(ids(build(keys, 0)), [`${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
-  assert.deepEqual(build(keys, 2), [])
-  assert.deepEqual(ids(build(keys, 2, GROQ_ENV, true)), ['u1:gemini'])
+  assert.deepEqual(build(keys, 5), [])
+  assert.deepEqual(ids(build(keys, 5, GROQ_ENV, true)), ['u1:gemini'])
 })
 
 test('buildSources: OmniRoute first and Ollama last when set', () => {
@@ -242,12 +280,12 @@ test('buildSources: OmniRoute first and Ollama last when set', () => {
   assert.equal(s[3].apiKey, null)
   assert.deepEqual(s[3].models, { strong: 'llama3.3', fast: 'llama3.3' })
 
-  // They bracket own keys too, and stay after the free applications.
+  // They bracket own keys too, and stay after the shared daily allowance.
   const own = build([{ provider: 'groq', apiKey: 'k', baseUrl: null, model: null }], 5, { ...env, OMNIROUTE_MODEL: 'm1', OLLAMA_MODEL: 'qwen' })
   assert.deepEqual(ids(own), [`${SHARED_OWNER}:omniroute`, 'u1:groq', `${SHARED_OWNER}:ollama`])
   assert.equal(own[0].models.strong, 'm1')
   assert.equal(own[2].models.fast, 'qwen')
-  assert.deepEqual(ids(build([], 2, env)), [`${SHARED_OWNER}:omniroute`, `${SHARED_OWNER}:ollama`])
+  assert.deepEqual(ids(build([], 5, env)), [`${SHARED_OWNER}:omniroute`, `${SHARED_OWNER}:ollama`])
 })
 
 test('buildSources: owner pool precedes server Groq and LLM7; respects owner Gemini opt-in', () => {
@@ -464,7 +502,7 @@ test('routeChatWith: falls through a 429 to the next source, marks the first exh
     'b.example.com': { status: 200, body: okBody('tailored resume') },
   })
   const r = await routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ)
-  assert.deepEqual(r, { text: 'tailored resume', tokens: 123, provider: 'b', model: 'b-big', truncated: false })
+  assert.deepEqual(r, { text: 'tailored resume', tokens: 123, provider: 'b', model: 'b-big', truncated: false, shared: false })
   assert.equal(calls.length, 2)
   assert.deepEqual(log.exhausted, ['u1:a'])
   assert.deepEqual(log.recorded, [
@@ -635,7 +673,7 @@ test('routeChatWith: request URL, headers and body', async () => {
       { provider: 'groq', apiKey: 'groq-key', baseUrl: null, model: null },
       { provider: 'cloudflare', apiKey: `${acct}:cf-token`, baseUrl: null, model: null },
     ],
-    tailoredCount: 0,
+    userSharedToday: 0,
     geminiOptIn: false,
     env: {},
   })

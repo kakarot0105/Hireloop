@@ -240,8 +240,8 @@ export const PROVIDERS: ProviderInfo[] = [
     signupUrl: '',
     steps: [
       'Nothing to do: LLM7 works without a key.',
-      'It is only used for your first free applications.',
-      'Add one of the other keys to keep going after that.',
+      'It is used in the shared pool before you add your own keys.',
+      'Add one of the other keys to lift the daily shared limit.',
     ],
     dailyRequests: 0,
     dailyTokens: 0,

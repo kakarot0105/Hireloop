@@ -553,9 +553,9 @@ export default function OnboardingPage() {
                 </Notice>
               )}
               <Notice>
-                Your first two applications use shared free AI services: the LLM7 keyless service, whose data policy is not
-                published, and this server&apos;s Groq key. Your resume text is sent to them. After two applications you add your own
-                free keys.
+                Without your own keys, you get up to 5 free tailored applications a day on shared free AI services (resets
+                at 00:00 UTC). Your resume text is sent to those services. Add your own free keys at any time to lift
+                the limit.
               </Notice>
             </div>
           </Card>

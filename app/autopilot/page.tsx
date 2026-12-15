@@ -35,7 +35,14 @@ interface Activity {
   capacityLeft: number | null;
   dailyCap: number;
   rows: Row[];
-  router: { needsKeys: boolean; usingSharedPool: boolean; freeApplicationsLeft: number; hasOwnKeys: boolean };
+  router: {
+    needsKeys: boolean;
+    usingSharedPool: boolean;
+    freeApplicationsLeft: number;
+    sharedAppsPerDay: number;
+    sharedLimitReason: "user_daily_limit" | "site_daily_cap" | null;
+    hasOwnKeys: boolean;
+  };
   enabled: boolean;
   hasConsent: boolean;
   onboarded: boolean;
@@ -66,6 +73,7 @@ interface RunSummary {
   skipped: number;
   failed: number;
   stopped: string | null;
+  stoppedMessage?: string;
   remaining: number;
   checked?: Checked;
   error?: string;
@@ -81,14 +89,16 @@ const SKIP_REASONS: Record<string, string> = {
 
 const STOPPED: Record<string, string> = {
   quota: "Your AI services' limits for today are used up. The rest stays queued until tomorrow, or add another free key.",
-  needs_keys: "Your free applications are used. Add a free AI key to keep going.",
+  needs_keys: "No free AI services are available right now. Add a free AI key to keep going.",
+  user_daily_limit: "You have used today's free applications on the shared AI services. It resets at 00:00 UTC, or add a free AI key to lift the limit.",
+  site_daily_cap: "Today's shared free AI allowance across Hireloop is full. It resets at 00:00 UTC, or add your own free AI key to lift the limit.",
   key_rejected: "Your AI key was rejected. Check it on the AI keys page.",
   busy: "The AI services are busy right now. The rest stays queued and Hireloop tries again on its next run.",
   unavailable: "The AI services did not answer. The rest stays queued.",
 };
 
 /** Stops the user can fix on the AI keys page. */
-const KEY_STOPS = new Set(["quota", "needs_keys", "key_rejected"]);
+const KEY_STOPS = new Set(["quota", "needs_keys", "user_daily_limit", "site_daily_cap", "key_rejected"]);
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -457,21 +467,44 @@ export default function AutopilotPage() {
         )}
         {data?.router.needsKeys && (
           <Notice tone="warn">
-            Your two free applications are used. Hireloop is paused until you{" "}
-            <Link href="/autopilot/keys" className="underline font-medium">
-              add a free AI key
-            </Link>
-            .
+            {data.router.sharedLimitReason === "user_daily_limit" ? (
+              <>
+                You have used today&apos;s {data.router.sharedAppsPerDay} free{" "}
+                {data.router.sharedAppsPerDay === 1 ? "application" : "applications"} on the shared AI services. It
+                resets at 00:00 UTC, or{" "}
+                <Link href="/autopilot/keys" className="underline font-medium">
+                  add a free AI key
+                </Link>{" "}
+                to lift the limit.
+              </>
+            ) : data.router.sharedLimitReason === "site_daily_cap" ? (
+              <>
+                Today&apos;s shared free AI allowance across Hireloop is full. It resets at 00:00 UTC, or{" "}
+                <Link href="/autopilot/keys" className="underline font-medium">
+                  add your own free AI key
+                </Link>{" "}
+                to lift the limit.
+              </>
+            ) : (
+              <>
+                No free AI services are available right now. Hireloop is paused until you{" "}
+                <Link href="/autopilot/keys" className="underline font-medium">
+                  add a free AI key
+                </Link>
+                .
+              </>
+            )}
           </Notice>
         )}
         {data && !data.router.needsKeys && data.router.usingSharedPool && (
           <Notice>
-            {data.router.freeApplicationsLeft} free {data.router.freeApplicationsLeft === 1 ? "application" : "applications"} left on
-            the shared AI services. After that, add your own{" "}
+            {data.router.freeApplicationsLeft} of {data.router.sharedAppsPerDay} free{" "}
+            {data.router.sharedAppsPerDay === 1 ? "application" : "applications"} left today on the shared AI services
+            (resets at 00:00 UTC).{" "}
             <Link href="/autopilot/keys" className="text-ctp-mauve hover:underline">
-              free keys
-            </Link>
-            .
+              Add your own free keys
+            </Link>{" "}
+            to lift the limit.
           </Notice>
         )}
         {runError && <Notice tone="error">{runError}</Notice>}
@@ -480,7 +513,7 @@ export default function AutopilotPage() {
             {run.ran ? (
               <>
                 {runMessage(run)}
-                {run.stopped && ` ${STOPPED[run.stopped] || ""}`}
+                {run.stopped && ` ${run.stoppedMessage || STOPPED[run.stopped] || ""}`}
                 {run.stopped && KEY_STOPS.has(run.stopped) && (
                   <>
                     {" "}

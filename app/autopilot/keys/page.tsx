@@ -17,7 +17,9 @@ interface KeyState {
 interface RouterState {
   hasOwnKeys: boolean;
   tailoredCount: number;
+  sharedAppsPerDay: number;
   freeApplicationsLeft: number;
+  sharedLimitReason: "user_daily_limit" | "site_daily_cap" | null;
   needsKeys: boolean;
   usingSharedPool: boolean;
 }
@@ -290,10 +292,14 @@ export default function KeysPage() {
           </div>
           <p className="text-sm text-ctp-subtext0">
             {r.usingSharedPool
-              ? `${r.freeApplicationsLeft} free ${r.freeApplicationsLeft === 1 ? "application" : "applications"} left before you need a key`
+              ? `${r.freeApplicationsLeft} of ${r.sharedAppsPerDay} free ${r.sharedAppsPerDay === 1 ? "application" : "applications"} left today (resets 00:00 UTC)`
               : r.hasOwnKeys
                 ? "Using your own keys"
-                : "Add a key to keep going"}
+                : r.sharedLimitReason === "user_daily_limit"
+                  ? "Today's free allowance used (resets 00:00 UTC)"
+                  : r.sharedLimitReason === "site_daily_cap"
+                    ? "Site-wide daily shared allowance reached (resets 00:00 UTC)"
+                    : "Add a key to keep going"}
           </p>
         </div>
         <div
@@ -310,7 +316,13 @@ export default function KeysPage() {
 
       {r.needsKeys && (
         <div className="mt-4">
-          <Notice tone="warn">Your two free applications are used. Hireloop is paused until you add a working key below.</Notice>
+          <Notice tone="warn">
+            {r.sharedLimitReason === "user_daily_limit"
+              ? `You have used today's ${r.sharedAppsPerDay} free ${r.sharedAppsPerDay === 1 ? "application" : "applications"} on the shared AI services. It resets at 00:00 UTC, or add a working key below to lift the limit.`
+              : r.sharedLimitReason === "site_daily_cap"
+                ? "Today's shared free AI allowance across Hireloop is full. It resets at 00:00 UTC, or add a working key below to lift the limit."
+                : "No free AI services are available right now. Hireloop is paused until you add a working key below."}
+          </Notice>
         </div>
       )}
 
