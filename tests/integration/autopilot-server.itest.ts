@@ -185,6 +185,10 @@ test('store: settings, profile, cache, digest marker and enabled users', { skip:
   assert.equal(st.answers.fullName, 'Other Person')
   assert.equal(st.remote_ok, true)
   assert.equal(st.daily_cap, 20)
+  // Visa filter defaults (migration 010).
+  assert.equal(st.skip_no_sponsorship, true)
+  assert.equal(st.contract_filter, 'include_all')
+  assert.equal(st.prefer_cap_exempt, false)
   assert.equal(st.last_digest_on, null)
   await s.setLastDigest(otherUser, '2026-12-14')
   assert.equal((await s.getSettings(otherUser))!.last_digest_on, '2026-12-14')

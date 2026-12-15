@@ -2,7 +2,7 @@
 import { headers } from 'next/headers'
 import { getPool } from '@/lib/db'
 import { isDryRunEnv } from '@/lib/autopilot'
-import { DEFAULTS } from '@/lib/autopilot-validate'
+import { DEFAULTS, asContractFilter, type ContractFilter } from '@/lib/autopilot-validate'
 import type { StoredAnswers } from '@/lib/form-fill'
 
 export type SessionUser = { id: string; name: string; email: string }
@@ -52,12 +52,16 @@ export interface SettingsView {
   remoteOk: boolean
   excludeSeniority: string[]
   onboardedAt: string | null
+  skipNoSponsorship: boolean
+  contractFilter: ContractFilter
+  preferCapExempt: boolean
 }
 
 export async function loadSettings(userId: string): Promise<SettingsView> {
   const { rows } = await getPool().query(
     `SELECT enabled, consent_at, daily_cap, min_ats, min_match, blocklist, answers, gemini_opt_in,
-            remote_ok, exclude_seniority, onboarded_at
+            remote_ok, exclude_seniority, onboarded_at,
+            skip_no_sponsorship, contract_filter, prefer_cap_exempt
        FROM autopilot_settings WHERE user_id = $1`,
     [userId],
   )
@@ -76,5 +80,8 @@ export async function loadSettings(userId: string): Promise<SettingsView> {
     remoteOk: r ? r.remote_ok !== false : true,
     excludeSeniority: list(r?.exclude_seniority),
     onboardedAt: r?.onboarded_at ? new Date(r.onboarded_at).toISOString() : null,
+    skipNoSponsorship: r ? r.skip_no_sponsorship !== false : true,
+    contractFilter: asContractFilter(r?.contract_filter) ?? 'include_all',
+    preferCapExempt: r?.prefer_cap_exempt === true,
   }
 }

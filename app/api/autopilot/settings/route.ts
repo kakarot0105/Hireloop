@@ -69,6 +69,9 @@ export async function PUT(req: NextRequest) {
   if (input.answers !== undefined) add('answers', JSON.stringify(input.answers))
   if (input.remoteOk !== undefined) add('remote_ok', input.remoteOk)
   if (input.excludeSeniority !== undefined) add('exclude_seniority', JSON.stringify(input.excludeSeniority))
+  if (input.skipNoSponsorship !== undefined) add('skip_no_sponsorship', input.skipNoSponsorship)
+  if (input.contractFilter !== undefined) add('contract_filter', input.contractFilter)
+  if (input.preferCapExempt !== undefined) add('prefer_cap_exempt', input.preferCapExempt)
   if (plan.enabled !== undefined) add('enabled', plan.enabled)
 
   const insertCols = ['user_id', ...cols]

@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as atsLib from '../lib/ats.ts'
 import { matchScore } from '../lib/job-sources.ts'
+import { detectJobSignals } from '../lib/job-signals.ts'
 import type { NormalizedJob } from '../lib/job-sources.ts'
 import { tailorForJob } from '../lib/tailor.ts'
 import { planAnswers, questionHash, type ScannedField, type StoredAnswers } from '../lib/form-fill.ts'
@@ -28,6 +29,10 @@ import {
   runTickWith,
   selectNewJobs,
   emptyDiscoveryStats,
+  visaFiltersFor,
+  visaSkip,
+  NO_SPONSORSHIP_REASON,
+  CONTRACT_TYPE_REASONS,
   utcDay,
   type AppRow,
   type AutopilotChatRequest,
@@ -217,7 +222,97 @@ test('selectNewJobs reports why listings were left out', () => {
   assert.equal(r.length, 2)
   assert.deepEqual(stats, {
     boards: 3, listings: 9, notMatching: 1, alreadySeen: 1, blocked: 1, cooling: 1, sameCompany: 2, noRoom: 1,
+    noSponsorship: 0, contractType: 0,
   })
+})
+
+// ---------------------------------------------------------------------------
+// Visa-friendly filters
+
+const NO_SPONSOR = `${JOB}\nWe are unable to sponsor visas for this role.`
+const C2C = `${JOB}\nContract role. C2C welcome.`
+const CONTRACT = `${JOB}\nThis is a 6 month contract role.`
+const VISA_OFF = { skipNoSponsorship: false, contractFilter: 'include_all' as const, preferCapExempt: false }
+const visa = (over: Partial<typeof VISA_OFF> | { contractFilter: string }) => ({ ...VISA_OFF, ...over, signals: detectJobSignals }) as NonNullable<Parameters<typeof selectNewJobs>[0]['visa']>
+
+test('visaFiltersFor: the sponsorship skip is on only for users who need sponsorship', () => {
+  const base = { skip_no_sponsorship: true, contract_filter: 'include_all' as const, prefer_cap_exempt: false }
+  assert.equal(visaFiltersFor({ ...base, answers: { sponsorship: 'yes' } }).skipNoSponsorship, true)
+  assert.equal(visaFiltersFor({ ...base, answers: { sponsorship: 'no' } }).skipNoSponsorship, false)
+  assert.equal(visaFiltersFor({ ...base, answers: {} }).skipNoSponsorship, false)
+  assert.equal(visaFiltersFor({ ...base, skip_no_sponsorship: false, answers: { sponsorship: 'yes' } }).skipNoSponsorship, false)
+  assert.deepEqual(visaFiltersFor({ ...base, contract_filter: 'only_c2c', prefer_cap_exempt: true, answers: {} }), {
+    skipNoSponsorship: false, contractFilter: 'only_c2c', preferCapExempt: true,
+  })
+})
+
+test('visaSkip: each contract setting, and unknown sponsorship is never skipped', () => {
+  const sig = (sponsorship: string, contractType: string) => ({ sponsorship, contractType, capExempt: null }) as ReturnType<typeof detectJobSignals>
+  const on = { ...VISA_OFF, skipNoSponsorship: true }
+  assert.equal(visaSkip(sig('no', 'full_time'), on), 'noSponsorship')
+  assert.equal(visaSkip(sig('unknown', 'full_time'), on), null)
+  assert.equal(visaSkip(sig('yes', 'full_time'), on), null)
+  assert.equal(visaSkip(sig('no', 'full_time'), VISA_OFF), null)
+  const cases: [string, string[]][] = [
+    ['include_all', []],
+    ['only_c2c', ['w2_only', 'contract', 'full_time']],
+    ['exclude_c2c', ['c2c']],
+    ['exclude_all_contract', ['c2c', 'contract']],
+  ]
+  for (const [contractFilter, dropped] of cases) {
+    for (const t of ['c2c', 'w2_only', 'contract', 'full_time']) {
+      const got = visaSkip(sig('unknown', t), { ...VISA_OFF, contractFilter } as typeof VISA_OFF)
+      assert.equal(got, dropped.includes(t) ? 'contractType' : null, `${contractFilter} / ${t}`)
+    }
+  }
+})
+
+test('selectNewJobs: skips no-sponsorship and contract-type listings and counts them', () => {
+  const jobs = [
+    job({ company: 'NoSpons', url: 'u-nos', description: NO_SPONSOR }),
+    job({ company: 'Corp2Corp', url: 'u-c2c', description: C2C }),
+    job({ company: 'Temp', url: 'u-con', description: CONTRACT }),
+    job({ company: 'Plain', url: 'u-plain' }),
+    // Does not match the role: counted as not matching, not as no sponsorship.
+    job({ company: 'Low', url: 'u-low', title: 'Sales Manager', location: 'Paris', description: NO_SPONSOR }),
+  ]
+  const urls = (v: ReturnType<typeof visa>, stats = emptyDiscoveryStats()) => ({
+    urls: select(jobs, { visa: v, stats }).map((x) => x.job.url).sort(),
+    stats,
+  })
+  // No visa filters given, or all off: nothing is dropped.
+  assert.equal(select(jobs).length, 4)
+  assert.equal(urls(visa({})).urls.length, 4)
+
+  const a = urls(visa({ skipNoSponsorship: true }))
+  assert.deepEqual(a.urls, ['u-c2c', 'u-con', 'u-plain'])
+  assert.equal(a.stats.noSponsorship, 1)
+  assert.equal(a.stats.notMatching, 1)
+  assert.equal(a.stats.contractType, 0)
+
+  const b = urls(visa({ contractFilter: 'only_c2c' }))
+  assert.deepEqual(b.urls, ['u-c2c'])
+  assert.equal(b.stats.contractType, 3)
+
+  assert.deepEqual(urls(visa({ contractFilter: 'exclude_c2c' })).urls, ['u-con', 'u-nos', 'u-plain'])
+  const d = urls(visa({ contractFilter: 'exclude_all_contract', skipNoSponsorship: true }))
+  assert.deepEqual(d.urls, ['u-plain'])
+  assert.equal(d.stats.noSponsorship, 1)
+  assert.equal(d.stats.contractType, 2)
+})
+
+test('selectNewJobs: likely cap-exempt employers sort first only when preferred', () => {
+  const jobs = [
+    job({ company: 'Acme', url: 'u-acme' }),
+    job({ company: 'Globex', url: 'u-globex' }),
+    job({ company: 'Stanford University', url: 'u-uni', location: 'Berlin' }), // 55: lower score
+  ]
+  const off = select(jobs, { minMatch: 50, visa: visa({}) }).map((x) => x.job.url)
+  assert.deepEqual(off, ['u-acme', 'u-globex', 'u-uni'])
+  const on = select(jobs, { minMatch: 50, visa: visa({ preferCapExempt: true }) }).map((x) => x.job.url)
+  assert.deepEqual(on, ['u-uni', 'u-acme', 'u-globex'])
+  // With one free slot the cap-exempt employer takes it.
+  assert.deepEqual(select(jobs, { minMatch: 50, slots: 1, visa: visa({ preferCapExempt: true }) }).map((x) => x.job.url), ['u-uni'])
 })
 
 test('parseFormAnswers tolerates fences and chatter', () => {
@@ -297,6 +392,9 @@ function settings(over: Partial<Settings> = {}): Settings {
     last_digest_on: null,
     remote_ok: true,
     exclude_seniority: [],
+    skip_no_sponsorship: true,
+    contract_filter: 'include_all',
+    prefer_cap_exempt: false,
     ...over,
   }
 }
@@ -456,6 +554,7 @@ function harness(opts: HarnessOpts = {}, store = new MemStore()): Harness {
     env: opts.env ?? { NODE_ENV: 'test' },
     fetchJobs: async () => ({ jobs: opts.jobs ?? [], errors: [] }),
     matchScore,
+    jobSignals: detectJobSignals,
     ats: atsLib,
     tailor: tailorForJob,
     chat: async (_userId, req) => {
@@ -693,6 +792,49 @@ test('blocklist applied at discovery and again at processing', async () => {
   assert.equal(r2.skipped, 1)
   assert.match(h2.store.rows[0].reason!, /blocklist/)
   assert.equal(h2.chatCalls.length, 0)
+})
+
+test('visa filters at discovery: skipped listings are counted in the run summary', async () => {
+  const jobs = [
+    job({ company: 'NoSpons', url: 'u-nos', description: NO_SPONSOR }),
+    job({ company: 'Corp2Corp', url: 'u-c2c', description: C2C }),
+    job({ company: 'Plain', url: 'u-plain' }),
+  ]
+  const env = { NODE_ENV: 'test', AUTOPILOT_BATCH: '0' }
+  // Needs sponsorship: the default setting leaves the no-sponsorship listing out.
+  const h = harness({ jobs, env })
+  h.store.settings.set(USER, settings({ answers: { ...ANSWERS, sponsorship: 'yes' }, contract_filter: 'exclude_c2c' }))
+  const r = await runForUserWith(h.deps, USER)
+  assert.equal(r.discovered, 1)
+  assert.deepEqual(h.store.rows.map((x) => x.url), ['u-plain'])
+  assert.equal(r.checked!.noSponsorship, 1)
+  assert.equal(r.checked!.contractType, 1)
+
+  // Does not need sponsorship (or never answered): nothing is left out.
+  for (const answers of [{ ...ANSWERS, sponsorship: 'no' as const }, ANSWERS]) {
+    const h2 = harness({ jobs, env })
+    h2.store.settings.set(USER, settings({ answers }))
+    const r2 = await runForUserWith(h2.deps, USER)
+    assert.equal(r2.discovered, 3)
+    assert.equal(r2.checked!.noSponsorship, 0)
+  }
+  // Needs sponsorship but turned the skip off.
+  const h3 = harness({ jobs, env })
+  h3.store.settings.set(USER, settings({ answers: { ...ANSWERS, sponsorship: 'yes' }, skip_no_sponsorship: false }))
+  assert.equal((await runForUserWith(h3.deps, USER)).discovered, 3)
+})
+
+test('visa filters re-checked at processing: rows queued before the setting changed are skipped, not tailored', async () => {
+  const h = harness()
+  h.store.rows.push(makeRow({ company: 'NoSpons', url: 'u-nos', status: 'queued', description: NO_SPONSOR }))
+  h.store.rows.push(makeRow({ company: 'Corp2Corp', url: 'u-c2c', status: 'queued', description: C2C }))
+  h.store.settings.set(USER, settings({ answers: { ...ANSWERS, sponsorship: 'yes' }, contract_filter: 'exclude_all_contract' }))
+  const r = await runForUserWith(h.deps, USER)
+  assert.equal(r.skipped, 2)
+  assert.equal(h.chatCalls.length, 0)
+  const reason = (url: string) => h.store.rows.find((x) => x.url === url)!.reason
+  assert.equal(reason('u-nos'), NO_SPONSORSHIP_REASON)
+  assert.equal(reason('u-c2c'), CONTRACT_TYPE_REASONS.exclude_all_contract)
 })
 
 test('discovery: one per company, known urls dropped, min_match and queue limit', async () => {

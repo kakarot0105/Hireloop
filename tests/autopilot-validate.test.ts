@@ -186,6 +186,25 @@ test('resolveInside keeps paths inside the folder only', () => {
   assert.equal(resolveInside('C:\\data\\u1', 'C:\\data\\u10\\a.pdf', path.win32), null)
 })
 
+test('parseSettingsInput: visa filter settings are checked, not guessed', () => {
+  const r = parseSettingsInput({ skipNoSponsorship: false, contractFilter: 'only_c2c', preferCapExempt: true })
+  assert.ok(r.ok)
+  if (!r.ok) return
+  assert.equal(r.value.skipNoSponsorship, false)
+  assert.equal(r.value.contractFilter, 'only_c2c')
+  assert.equal(r.value.preferCapExempt, true)
+  for (const f of ['include_all', 'only_c2c', 'exclude_c2c', 'exclude_all_contract']) {
+    assert.ok(parseSettingsInput({ contractFilter: f }).ok, f)
+  }
+  for (const bad of [{ contractFilter: 'c2c' }, { contractFilter: 1 }, { contractFilter: null }, { skipNoSponsorship: 'yes' }, { preferCapExempt: 1 }]) {
+    const b = parseSettingsInput(bad)
+    assert.equal(b.ok, false, JSON.stringify(bad))
+  }
+  // Left out: not touched.
+  const none = parseSettingsInput({ dailyCap: 5 })
+  assert.ok(none.ok && !('contractFilter' in none.value) && !('skipNoSponsorship' in none.value))
+})
+
 test('allowRequest limits per key within the window', () => {
   const hits = new Map<string, number[]>()
   for (let i = 0; i < 10; i++) assert.ok(allowRequest(hits, 'u', 1000 + i, 10, 600_000))

@@ -23,6 +23,8 @@ import {
   splitSupported,
 } from '@/lib/ats'
 import { tailorForJob } from '@/lib/tailor'
+import { detectJobSignals } from '@/lib/job-signals'
+import { asContractFilter } from '@/lib/autopilot-validate'
 import { planAnswers, questionHash, type StoredAnswers } from '@/lib/form-fill'
 import { runAutoSubmit } from '@/lib/auto-submit'
 import { routeChat } from '@/lib/ai-router-db'
@@ -119,7 +121,8 @@ export const pgStore: Store = {
   async getSettings(userId) {
     const { rows } = await getPool().query(
       `SELECT user_id, enabled, consent_at, daily_cap, min_ats, min_match, blocklist, answers,
-              last_digest_on::text AS last_digest_on, remote_ok, exclude_seniority
+              last_digest_on::text AS last_digest_on, remote_ok, exclude_seniority,
+              skip_no_sponsorship, contract_filter, prefer_cap_exempt
          FROM autopilot_settings WHERE user_id = $1`,
       [userId],
     )
@@ -137,6 +140,9 @@ export const pgStore: Store = {
       last_digest_on: r.last_digest_on ?? null,
       remote_ok: r.remote_ok !== false,
       exclude_seniority: stringList(r.exclude_seniority),
+      skip_no_sponsorship: r.skip_no_sponsorship !== false,
+      contract_filter: asContractFilter(r.contract_filter) ?? 'include_all',
+      prefer_cap_exempt: r.prefer_cap_exempt === true,
     }
     return s
   },
@@ -413,6 +419,7 @@ export function buildDeps(overrides: Partial<Deps> = {}): Deps {
     env,
     fetchJobs: (boards) => fetchBoards(boards),
     matchScore,
+    jobSignals: detectJobSignals,
     ats: {
       achievableScore,
       extractKeywords,

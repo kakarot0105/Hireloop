@@ -13,6 +13,7 @@ import {
   PageHeader,
   Panel,
   ScoreRing,
+  SignalChip,
   Skeleton,
   StatTile,
   StatusChip,
@@ -21,6 +22,7 @@ import {
   type StatusLightState,
 } from "@/components/ui";
 import { Switch } from "@/components/autopilot-ui";
+import { MAX_ROW_CHIPS, signalChips, type JobSignals } from "@/lib/job-signals";
 import { countNeedsYou, isTestRun, isTestRunAttempt, needsYou as rowNeedsYou } from "./needs-you";
 
 type Status = "queued" | "tailored" | "applied" | "needs_user" | "skipped" | "failed";
@@ -42,6 +44,8 @@ interface Row {
   has_resume: boolean;
   has_pdf: boolean;
   has_screenshot: boolean;
+  /** Read from the listing text on the server. Missing on an older response. */
+  signals?: JobSignals;
 }
 
 interface Activity {
@@ -65,6 +69,7 @@ interface Activity {
   onboarded: boolean;
   dryRun: boolean;
   running?: boolean;
+  needsSponsorship?: boolean;
 }
 
 interface Checked {
@@ -76,6 +81,8 @@ interface Checked {
   cooling: number;
   sameCompany: number;
   noRoom: number;
+  noSponsorship?: number;
+  contractType?: number;
 }
 
 interface RunSummary {
@@ -129,6 +136,8 @@ function discoveryNote(c: Checked): string {
   if (c.sameCompany) parts.push(`${plural(c.sameCompany, "was another job", "were other jobs")} at a company already in your queue`);
   if (c.cooling) parts.push(`${c.cooling} at companies you applied to in the last 30 days`);
   if (c.blocked) parts.push(`${c.blocked} at companies on your blocklist`);
+  if (c.noSponsorship) parts.push(`${c.noSponsorship} ${c.noSponsorship === 1 ? "says" : "say"} no sponsorship`);
+  if (c.contractType) parts.push(`${c.contractType} left out by your contract type setting`);
   if (c.noRoom) parts.push(`${c.noRoom} waiting for room in the queue`);
   const head = `Checked ${plural(c.listings, "listing")} on ${plural(c.boards, "company board")}`;
   return parts.length ? `${head}: ${parts.join(", ")}.` : `${head}.`;
@@ -340,7 +349,7 @@ function ResumeText({ text }: { text: string }) {
 }
 
 function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () => void }) {
-  const [data, setData] = useState<{ resume_md: string | null; cover_note: string | null; title: string; company: string } | null>(null);
+  const [data, setData] = useState<{ resume_md: string | null; cover_note: string | null; title: string; company: string; signals?: JobSignals } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -401,6 +410,32 @@ function ResumeModal({ id, row, onClose }: { id: string; row?: Row; onClose: () 
           )}
           {data && (
             <div className="space-y-8">
+              {data.signals && (
+                <section aria-label="What the job listing says">
+                  <h3 className={`${LABEL} mb-2.5`}>From the job listing</h3>
+                  <ul className="flex flex-wrap gap-1.5">
+                    {signalChips(data.signals).filter((c) => c.key !== "h1b").map((c) => (
+                      <li key={c.key} className="flex">
+                        <SignalChip tone={c.tone} label={c.label} />
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-xs leading-relaxed text-ctp-subtext0">
+                    Read from the listing&apos;s own wording{data.signals.capExempt ? "; cap-exempt is a guess from the employer's name or description" : ""}. Check the listing before you rely on it.
+                  </p>
+                </section>
+              )}
+              {data.signals?.h1b && (
+                <section aria-label="H-1B sponsor history">
+                  <h3 className={`${LABEL} mb-2.5`}>H-1B history (USCIS)</h3>
+                  <p className="text-sm leading-relaxed text-ctp-text">
+                    USCIS lists <span className="font-mono">{data.signals.h1b.approvals.toLocaleString("en-US")}</span> H-1B approvals (new and continuing) in fiscal year {data.signals.h1b.fiscalYear} for &ldquo;{data.signals.h1b.employer}&rdquo;.
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-ctp-subtext0">
+                    Matched by company name only, so check it is the same employer. Past sponsorship does not promise this job will sponsor; what the listing says comes first.
+                  </p>
+                </section>
+              )}
               <article className="rounded-xl border border-ctp-surface1 bg-ctp-base px-5 py-6 sm:px-8 sm:py-8">
                 <div className="mx-auto max-w-[68ch]">
                   {data.resume_md ? (
@@ -453,8 +488,20 @@ function rowTime(r: Row): { iso: string; text: string } | null {
   return { iso, text: d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
 }
 
-function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResume: (id: string) => void }) {
+function RowItem({
+  r,
+  priority,
+  needsSponsorship,
+  onResume,
+}: {
+  r: Row;
+  priority?: boolean;
+  needsSponsorship?: boolean;
+  onResume: (id: string) => void;
+}) {
   const job = safeUrl(r.url);
+  // Stated facts always show; "not stated" only for people who need sponsorship.
+  const chips = signalChips(r.signals, { showNotStated: !!needsSponsorship }).slice(0, MAX_ROW_CHIPS);
   const apply = safeUrl(r.apply_url) || job;
   const needsYou = rowNeedsYou(r);
   const testRun = isTestRunAttempt(r);
@@ -534,6 +581,15 @@ function RowItem({ r, priority, onResume }: { r: Row; priority?: boolean; onResu
               <span>Match {r.match_score ?? "-"}</span>
               <span className="sr-only">ATS {r.ats_score ?? "-"}</span>
             </p>
+            {chips.length > 0 && (
+              <ul aria-label="From the job listing" className="mt-2 flex flex-wrap gap-1.5">
+                {chips.map((c) => (
+                  <li key={c.key} className="flex">
+                    <SignalChip tone={c.tone} label={c.label} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
         <ScoreRing score={r.ats_score} />
@@ -993,7 +1049,7 @@ export default function AutopilotPage() {
                         }`}
                       >
                         {rows.map((r) => (
-                          <RowItem key={r.id} r={r} priority={needs} onResume={setResumeId} />
+                          <RowItem key={r.id} r={r} priority={needs} needsSponsorship={data.needsSponsorship} onResume={setResumeId} />
                         ))}
                       </ul>
                     ) : (
