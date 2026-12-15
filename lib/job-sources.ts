@@ -477,7 +477,11 @@ export function matchScore(job: Pick<NormalizedJob, 'title' | 'location'>, prefs
     (prefs.remoteOk === true && locTokens.includes('remote'))
   const locPts = locMatch ? 45 : 0
 
-  const excluded = (Array.isArray(prefs.excludeSeniority) ? prefs.excludeSeniority : []).map((w) => tokens(str(w)))
+  // A word in the target role itself never excludes ("Manager" with target "Marketing Manager").
+  const roleAll = tokens(str(prefs.targetRole))
+  const excluded = (Array.isArray(prefs.excludeSeniority) ? prefs.excludeSeniority : [])
+    .map((w) => tokens(str(w)))
+    .filter((w) => w.length > 0 && !containsSeq(roleAll, w))
   const penalty = excluded.some((w) => containsSeq(titleTokens, w)) ? 50 : 0
 
   return Math.max(0, Math.min(100, titlePts + locPts - penalty))
