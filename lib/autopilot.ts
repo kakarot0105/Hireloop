@@ -8,6 +8,8 @@ import type { Board, MatchPrefs, NormalizedJob } from './job-sources'
 import type { FillPlan, ScannedField, StoredAnswers } from './form-fill'
 import type { SubmitInput, SubmitResult } from './auto-submit'
 import type { TailorDeps, TailorInput, TailorResult } from './tailor'
+import type { JobSignals } from './job-signals'
+import type { ContractFilter } from './autopilot-validate'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -78,6 +80,11 @@ export interface Settings {
   last_digest_on: string | null
   remote_ok: boolean
   exclude_seniority: string[]
+  /** Leave out listings that say they do not sponsor; only applies when answers.sponsorship is "yes". */
+  skip_no_sponsorship: boolean
+  contract_filter: ContractFilter
+  /** Likely cap-exempt employers are queued first. */
+  prefer_cap_exempt: boolean
 }
 
 export interface Profile {
@@ -165,6 +172,8 @@ export interface Deps {
   env: Record<string, string | undefined>
   fetchJobs: (boards: Board[]) => Promise<{ jobs: NormalizedJob[]; errors: { board: Board; error: string }[] }>
   matchScore: (job: Pick<NormalizedJob, 'title' | 'location'>, prefs: MatchPrefs) => number
+  /** detectJobSignals from lib/job-signals.ts: what the listing's own text says. */
+  jobSignals: SignalsFn
   ats: TailorDeps['ats'] & { achievableScore: (baseResume: string, jobText: string) => number }
   tailor: (deps: TailorDeps, input: TailorInput) => Promise<TailorResult>
   chat: (userId: string, req: AutopilotChatRequest) => Promise<{ text: string; tokens: number; shared?: boolean }>
@@ -181,6 +190,8 @@ export interface Deps {
   sendDigest: (data: DigestData) => Promise<boolean>
   log?: (msg: string) => void
 }
+
+export type SignalsFn = (job: { title: string; company: string; description: string }) => JobSignals
 
 export type SkipReason = 'disabled' | 'no_consent' | 'locked' | 'no_resume' | 'no_role'
 
@@ -343,10 +354,17 @@ export interface DiscoveryStats {
   sameCompany: number
   /** The queue was full. */
   noRoom: number
+  /** The listing says it does not sponsor visas and the user needs sponsorship. */
+  noSponsorship: number
+  /** Left out by the user's contract-role setting. */
+  contractType: number
 }
 
 export function emptyDiscoveryStats(boards = 0, listings = 0): DiscoveryStats {
-  return { boards, listings, notMatching: 0, alreadySeen: 0, blocked: 0, cooling: 0, sameCompany: 0, noRoom: 0 }
+  return {
+    boards, listings, notMatching: 0, alreadySeen: 0, blocked: 0, cooling: 0, sameCompany: 0, noRoom: 0,
+    noSponsorship: 0, contractType: 0,
+  }
 }
 
 export interface SelectInput {
@@ -364,6 +382,48 @@ export interface SelectInput {
   slots: number
   /** Filled in with why listings were left out, when given. */
   stats?: DiscoveryStats
+  /** Visa-friendly filters; left out means no listing is dropped or moved because of them. */
+  visa?: VisaFilters & { signals: SignalsFn }
+}
+
+export interface VisaFilters {
+  /** True when the user needs sponsorship and asked to leave out listings that refuse it. */
+  skipNoSponsorship: boolean
+  contractFilter: ContractFilter
+  preferCapExempt: boolean
+}
+
+/** The filters in force for a user: the sponsorship skip only counts for users who answered that they need sponsorship. */
+export function visaFiltersFor(
+  settings: Pick<Settings, 'answers' | 'skip_no_sponsorship' | 'contract_filter' | 'prefer_cap_exempt'>,
+): VisaFilters {
+  return {
+    skipNoSponsorship: settings.skip_no_sponsorship !== false && settings.answers?.sponsorship === 'yes',
+    contractFilter: settings.contract_filter || 'include_all',
+    preferCapExempt: settings.prefer_cap_exempt === true,
+  }
+}
+
+/**
+ * Why the visa filters leave a listing out, or null. Only what the listing
+ * text states counts: "unknown" sponsorship is never skipped. "W2 only" is
+ * not treated as a contract role for exclude_all_contract, because "no third
+ * parties" lines also appear on ordinary full-time postings.
+ */
+export function visaSkip(signals: JobSignals, filters: VisaFilters): 'noSponsorship' | 'contractType' | null {
+  if (filters.skipNoSponsorship && signals.sponsorship === 'no') return 'noSponsorship'
+  const t = signals.contractType
+  if (filters.contractFilter === 'only_c2c' && t !== 'c2c') return 'contractType'
+  if (filters.contractFilter === 'exclude_c2c' && t === 'c2c') return 'contractType'
+  if (filters.contractFilter === 'exclude_all_contract' && (t === 'c2c' || t === 'contract')) return 'contractType'
+  return null
+}
+
+export const NO_SPONSORSHIP_REASON = 'The listing says it does not sponsor visas, and you need sponsorship'
+export const CONTRACT_TYPE_REASONS: Record<Exclude<ContractFilter, 'include_all'>, string> = {
+  only_c2c: 'The listing does not say it is open to C2C, and you chose C2C roles only',
+  exclude_c2c: 'The listing is a C2C role, which you chose to leave out',
+  exclude_all_contract: 'The listing is a contract role, which you chose to leave out',
 }
 
 function postedMs(job: NormalizedJob): number {
@@ -378,7 +438,8 @@ export function selectNewJobs(input: SelectInput): { job: NormalizedJob; score: 
   const active = new Set((input.activeCompanies || []).map(normalizeCompany))
   const known = new Set(input.knownUrls || [])
   const stats = input.stats
-  const best = new Map<string, { job: NormalizedJob; score: number }>()
+  const visa = input.visa
+  const best = new Map<string, { job: NormalizedJob; score: number; capExempt?: boolean }>()
   for (const job of input.jobs || []) {
     if (!job || !job.url) continue
     const key = normalizeCompany(job.company)
@@ -404,12 +465,26 @@ export function selectNewJobs(input: SelectInput): { job: NormalizedJob; score: 
       if (stats) stats.notMatching++
       continue
     }
+    // After the role match, so these counts are about jobs that otherwise fit.
+    let capExempt = false
+    if (visa) {
+      const signals = visa.signals({ title: job.title, company: job.company, description: job.description })
+      const skip = visaSkip(signals, visa)
+      if (skip) {
+        if (stats) stats[skip]++
+        continue
+      }
+      capExempt = visa.preferCapExempt && signals.capExempt !== null
+    }
     const cur = best.get(key)
-    if (!cur || better({ job, score }, cur)) best.set(key, { job, score })
+    if (!cur || better({ job, score }, cur)) best.set(key, { job, score, capExempt })
     if (cur && stats) stats.sameCompany++
   }
   const slots = Math.max(0, Math.floor(input.slots))
-  const ranked = Array.from(best.values()).sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0))
+  const ranked = Array.from(best.values()).sort((a, b) => {
+    if (!!a.capExempt !== !!b.capExempt) return a.capExempt ? -1 : 1
+    return better(a, b) ? -1 : better(b, a) ? 1 : 0
+  })
   if (stats) stats.noRoom += Math.max(0, ranked.length - slots)
   return ranked.slice(0, slots)
 }
@@ -568,6 +643,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
   let remaining = remainingCap(settings.daily_cap, usedAtStart)
   const cooldownSince = new Date(now.getTime() - COOLDOWN_DAYS * DAY_MS)
   const cooling = new Set((await store.recentAppliedCompanies(userId, cooldownSince)).map(normalizeCompany))
+  const visa = visaFiltersFor(settings)
 
   // ---- 2. Discover -------------------------------------------------------
   const queueMax = intEnv(env, 'AUTOPILOT_QUEUE_MAX', 30)
@@ -599,6 +675,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
             knownUrls: known,
             slots: queueMax - activeCount,
             stats,
+            visa: { ...visa, signals: deps.jobSignals },
           })
           if (picked.length) {
             summary.discovered = await store.insertQueued(
@@ -655,6 +732,20 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
     if (cooling.has(key)) {
       await finish(row, 'skipped', `You applied to ${row.company} in the last ${COOLDOWN_DAYS} days`)
       continue
+    }
+    if (visa.skipNoSponsorship || visa.contractFilter !== 'include_all') {
+      const skip = visaSkip(
+        deps.jobSignals({ title: row.title, company: row.company, description: String(row.description || '') }),
+        visa,
+      )
+      if (skip === 'noSponsorship') {
+        await finish(row, 'skipped', NO_SPONSORSHIP_REASON)
+        continue
+      }
+      if (skip === 'contractType' && visa.contractFilter !== 'include_all') {
+        await finish(row, 'skipped', CONTRACT_TYPE_REASONS[visa.contractFilter])
+        continue
+      }
     }
     if (row.status === 'queued' && now.getTime() - new Date(row.created_at).getTime() > QUEUE_STALE_DAYS * DAY_MS) {
       await finish(row, 'skipped', `The listing sat in the queue for more than ${QUEUE_STALE_DAYS} days`)

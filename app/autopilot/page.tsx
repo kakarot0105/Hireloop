@@ -76,6 +76,8 @@ interface Checked {
   cooling: number;
   sameCompany: number;
   noRoom: number;
+  noSponsorship?: number;
+  contractType?: number;
 }
 
 interface RunSummary {
@@ -129,6 +131,8 @@ function discoveryNote(c: Checked): string {
   if (c.sameCompany) parts.push(`${plural(c.sameCompany, "was another job", "were other jobs")} at a company already in your queue`);
   if (c.cooling) parts.push(`${c.cooling} at companies you applied to in the last 30 days`);
   if (c.blocked) parts.push(`${c.blocked} at companies on your blocklist`);
+  if (c.noSponsorship) parts.push(`${c.noSponsorship} ${c.noSponsorship === 1 ? "says" : "say"} no sponsorship`);
+  if (c.contractType) parts.push(`${c.contractType} left out by your contract type setting`);
   if (c.noRoom) parts.push(`${c.noRoom} waiting for room in the queue`);
   const head = `Checked ${plural(c.listings, "listing")} on ${plural(c.boards, "company board")}`;
   return parts.length ? `${head}: ${parts.join(", ")}.` : `${head}.`;

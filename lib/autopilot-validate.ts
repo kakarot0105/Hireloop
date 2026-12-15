@@ -25,6 +25,15 @@ export const LIMITS = {
 
 export const DEFAULTS = { dailyCap: 20, minAts: 60, minMatch: 60 }
 
+/** Which contract roles Run Hireloop may queue. */
+export const CONTRACT_FILTERS = ['include_all', 'only_c2c', 'exclude_c2c', 'exclude_all_contract'] as const
+export type ContractFilter = (typeof CONTRACT_FILTERS)[number]
+
+/** A stored or posted value as a ContractFilter; anything unknown is null. */
+export function asContractFilter(v: unknown): ContractFilter | null {
+  return typeof v === 'string' && (CONTRACT_FILTERS as readonly string[]).includes(v) ? (v as ContractFilter) : null
+}
+
 /** Integer clamped to [min, max]; anything not a finite number gives def. */
 export function clampInt(v: unknown, min: number, max: number, def: number): number {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : typeof v === 'number' ? v : NaN
@@ -164,6 +173,11 @@ export interface SettingsInput {
   onboarded?: boolean
   targetRole?: string
   locations?: string
+  /** Leave out listings that say they do not sponsor visas (applies when answers.sponsorship is "yes"). */
+  skipNoSponsorship?: boolean
+  contractFilter?: ContractFilter
+  /** Likely cap-exempt employers are queued first. */
+  preferCapExempt?: boolean
 }
 
 /** Reads a PUT body. Unknown fields are ignored; every known field is clamped. */
@@ -183,10 +197,15 @@ export function parseSettingsInput(body: unknown): { ok: true; value: SettingsIn
     const bad = answerErrors(v.answers)
     if (bad.length) return { ok: false, error: bad[0].message }
   }
-  for (const k of ['remoteOk', 'enabled', 'consent', 'onboarded'] as const) {
+  for (const k of ['remoteOk', 'enabled', 'consent', 'onboarded', 'skipNoSponsorship', 'preferCapExempt'] as const) {
     if (!(k in b)) continue
     if (typeof b[k] !== 'boolean') return { ok: false, error: `${k} must be true or false.` }
     v[k] = b[k] as boolean
+  }
+  if ('contractFilter' in b) {
+    const f = asContractFilter(b.contractFilter)
+    if (!f) return { ok: false, error: `contractFilter must be one of: ${CONTRACT_FILTERS.join(', ')}.` }
+    v.contractFilter = f
   }
   if ('targetRole' in b) v.targetRole = clean(b.targetRole, LIMITS.role)
   if ('locations' in b) v.locations = clean(b.locations, LIMITS.locations)
