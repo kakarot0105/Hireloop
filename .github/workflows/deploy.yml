@@ -171,18 +171,28 @@ jobs:
             " || echo "::warning::Could not grant the app's database user access to the tables"
 
             # Check, as the app's own database user, that it can read the
-            # Autopilot tables. The result is printed in this deploy's log.
+            # Autopilot and Better Auth tables. The result is printed in this deploy's log.
             APP_DB_URL="$(grep -E '^DATABASE_URL=' .env.production.local | tail -1 | cut -d= -f2-)"
-            if PGCONNECT_TIMEOUT=10 psql "$APP_DB_URL" -w -q -t -c "
+            if PGCONNECT_TIMEOUT=10 psql "$APP_DB_URL" -v ON_ERROR_STOP=1 -w -q -t -c "
                  SELECT 1 FROM autopilot_settings LIMIT 1;
                  SELECT 1 FROM auto_applications LIMIT 1;
                  SELECT 1 FROM company_boards LIMIT 1;
                  SELECT 1 FROM user_ai_keys LIMIT 1;
                  SELECT 1 FROM ai_usage_daily LIMIT 1;
-                 SELECT 1 FROM form_answer_cache LIMIT 1;" > /dev/null; then
+                 SELECT 1 FROM form_answer_cache LIMIT 1;" >/dev/null 2>&1; then
               echo "DB check passed: the app's database user can read the Autopilot tables"
             else
               echo "::warning::DB check failed: the app's database user cannot read the Autopilot tables"
+            fi
+
+            if PGCONNECT_TIMEOUT=10 psql "$APP_DB_URL" -v ON_ERROR_STOP=1 -w -q -t -c '
+                 SELECT 1 FROM "user" LIMIT 1;
+                 SELECT 1 FROM session LIMIT 1;
+                 SELECT 1 FROM account LIMIT 1;
+                 SELECT 1 FROM verification LIMIT 1;' >/dev/null 2>&1; then
+              echo "DB check passed: the app's database user can read the Better Auth tables"
+            else
+              echo "::warning::DB check failed: the app's database user cannot read the Better Auth tables"
             fi
 
             # Start or restart with PM2
@@ -192,6 +202,27 @@ jobs:
               PORT=3000 pm2 start npm --name "hireloop" -- start
               pm2 save
               pm2 startup systemd -u root --hp /root | tail -1 | bash || true
+            fi
+
+            # Smoke check: verify local auth endpoint returns 401 (not 500) for an unknown email
+            AUTH_STATUS="000"
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+              AUTH_STATUS="$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' \
+                -X POST http://localhost:3000/api/auth/sign-in/email \
+                -H 'Content-Type: application/json' \
+                -d '{"email":"deploy-smoke-check@example.test","password":"smoke-check-not-a-password"}' || true)"
+              AUTH_STATUS="${AUTH_STATUS:-000}"
+              if [ "$AUTH_STATUS" != "000" ]; then
+                break
+              fi
+              sleep 1
+            done
+            if [ "$AUTH_STATUS" = "401" ]; then
+              echo "Auth check passed: POST /api/auth/sign-in/email returned HTTP 401 for unknown email"
+            elif [ "$AUTH_STATUS" = "500" ]; then
+              echo "::warning::Auth check failed: POST /api/auth/sign-in/email returned HTTP 500 for unknown email"
+            else
+              echo "::warning::Auth check failed: POST /api/auth/sign-in/email returned HTTP ${AUTH_STATUS} (expected 401)"
             fi
 
             # Install the cron jobs: Autopilot every 15 minutes, scheduled
