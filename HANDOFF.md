@@ -1,0 +1,56 @@
+# HANDOFF
+
+STATUS: IN PROGRESS
+
+## Goal
+Finish the Hireloop tester-fix pull request. Repo: this git worktree of kakarot0105/Hireloop (Next.js 14 App Router, TypeScript strict with target es2017 so no regex lookbehind and no String.matchAll, Postgres, Better Auth, Tailwind Catppuccin dark theme). The relay branch started from branch tester-fixes, which already holds fixes for what 10 QA testers found: run `git log --oneline 5143070..HEAD` to see them.
+
+HARD RULES (never break any of these):
+- Never push to, merge into or commit on `main`. The only thing allowed against main is ONE draft pull request (step 5). Never merge any pull request and never deploy: merging to main deploys the live site hireloop.cloud.
+- Never send anything to a real career site and never submit a real job application. Test only in dev mode against the local fixture job boards (dev mode forces dry run).
+- Never print, log, copy or commit an API key, a password or the contents of any .env file. The Groq key is in /Users/bulmanik/Documents/GitHub/Hireloop/.env.local and only the start script in step 4 reads it.
+- Never edit files in /Users/bulmanik/Documents/GitHub/Hireloop (the main checkout) or in the other worktrees ../hl-fix-ai, ../hl-fix-truth, ../hl-fix-account. Read them only.
+- No new npm packages. Resume tailoring must never add a skill, tool, number, title, degree or certification that the user's original resume does not support.
+- Commit messages and the pull request must not name any AI model. End every commit message with a blank line and then: Co-Authored-By: Claude <noreply@anthropic.com>
+
+STEPS
+1. Merge three helper branches. Other agents are still finishing them in their own worktrees:
+   - fix-ai-limits (../hl-fix-ai): short AI rate limits reported as new run stop values 'busy' and 'key_rejected' instead of daily quota, keys page fixes, more private address ranges refused for custom AI URLs.
+   - fix-truth-checks (../hl-fix-truth): closes gaps in the truthfulness checks in lib/ats.ts and the form answer check (years, degrees, seniority words, certifications, spelled-out figures).
+   - fix-account (../hl-fix-account): /privacy page, delete my account and data, password reset by email, social sign-up lands on onboarding, login return path, onboarding fixes, input labels and contrast.
+   A branch is ready when `git log --oneline HEAD..<branch>` lists its commit and `git -C <its worktree> status --porcelain` prints nothing. If a branch is not ready, check once a minute (sleep 60) for up to 25 minutes; if still not ready, write which branches are missing in HANDOFF.md and end the step so the next step tries again. Merge each ready branch with `git merge --no-ff <branch>`. Resolve conflicts by keeping both sides' intent: this branch added a `checked` field to RunSummary in lib/autopilot.ts and messages for 'busy' and 'key_rejected' in app/autopilot/page.tsx; fix-ai-limits widens the `stopped` union. Read each branch's commit message for what it did and anything it left undone.
+2. Only after all three are merged: new users start with a minimum ATS score of 60, not 80. Change DEFAULTS.minAts in lib/autopilot-validate.ts and the initial value in app/onboarding/page.tsx (migration 008 and lib/autopilot-server.ts already use 60), and fix any test that assumed 80. In app/settings/settings-page-client.tsx add a "Remove saved key" button by the AI key field that POSTs {"clearAiApiKey": true} to /api/settings (the API supports it) and shows whether it worked.
+3. Checks; all must pass, and fix what fails:
+   - node_modules/.bin/tsc --noEmit
+   - npm test
+   - DATABASE_URL=postgresql://hireloop@127.0.0.1:54329/hireloop_it_main API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' npm run test:integration
+   - NEXT_PUBLIC_APP_URL=http://localhost:3000 BETTER_AUTH_URL=http://localhost:3000 BETTER_AUTH_SECRET='ci-test-secret-min-32-characters-long!!' API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' DATABASE_URL=postgresql://hireloop:hireloop@localhost:5432/hireloop node node_modules/next/dist/bin/next build
+   The test Postgres runs inside the Colima VM on 127.0.0.1:54329 (role hireloop, no password). If it is down, start it with:
+   colima start --profile default; colima ssh --profile default -- sudo sh -c 'mountpoint -q /srv/pgroot/proc || mount -t proc proc /srv/pgroot/proc; mountpoint -q /srv/pgroot/dev || mount --bind /dev /srv/pgroot/dev; chroot /srv/pgroot su postgres -c "pg_ctl -D /pgdata/data -l /pgdata/log -w start"'
+   Apply any new migration file to the databases hireloop_it_main and hireloop_e2e with:
+   colima ssh --profile default -- sudo chroot /srv/pgroot su postgres -c "psql -h 127.0.0.1 -p 54329 -U hireloop -d <db> -q" < migrations/<file>.sql
+4. Check it in a real browser. Start the app in the background with:
+   HL_REPO="$(pwd)" HL_PORT=3413 bash /private/tmp/claude-501/s/657253280647/scratchpad/e2e/start-e2e.sh
+   (it also starts the fixture job boards on :4411 and blocks every outside host except the Groq API). Then drive http://localhost:3413 with Playwright (require it from career-ops/node_modules) and check: sign up a new account with an @example.test email; in onboarding, upload tests/fixtures/resume/sample.pdf (it must succeed), finish onboarding with consent; press Run now and see the run summary on /autopilot; at 768, 1024 and 1280 px wide the top menu has no sideways scroll and no link wraps onto two lines; /privacy loads when signed out; Forgot password shows a neutral message; "Delete my account" in Settings removes the account and signs out. Save screenshots in .relay/screens/ and do not commit them. Stop the dev server when done. Fix what is broken and run step 3 again.
+5. Push this branch to origin and open ONE draft pull request into main: gh pr create --draft --base main --title "Fix what testers found; add privacy page, account deletion and password reset". In the body list the changes by area, the checks you ran with their results, what was not verified (real email through Resend, a real employer site, GitHub and Google sign-in), and that migration 008 runs on deploy; end the body with a line "🤖 Generated with [Claude Code](https://claude.com/claude-code)". Do not merge it.
+6. Then set STATUS: DONE in HANDOFF.md.
+
+## Done
+(nothing yet)
+
+## Next steps
+(first agent: break the goal into small steps and list them here)
+
+## Decisions
+(none yet)
+
+## Ruled out
+(nothing yet)
+
+## How to run tests
+(unknown yet)
+
+## Notes for the next agent
+(none yet)
+
+## Relay log
