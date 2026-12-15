@@ -95,5 +95,7 @@ FINISH:
 - Two open PRs against `main` currently exist (`#8` `cerebral/20261215T040226`, `#7` `server-fixes`); at the finish step check `git rev-parse --abbrev-ref HEAD` / `gh pr list --state open --base main` to match the right PR branch before pushing.
 - `app/globals.css` sets `body { background-color: #11111b; }`, while auth pages (`app/login`, `app/register`, `app/forgot-password`, `app/reset-password`) still hardcode `bg-[#0f0f1a]` and older pages (`components/nav.tsx`, etc.) still use `bg-ctp-base` — those will be updated as each page step is completed.
 
+- Steps 6 to 8 changed nothing: the agy sandbox refused to run helper scripts saved outside this repo (`node ~/.gemini/.../scratch/check-nav.mjs` was denied three times). Save every helper script (Playwright screenshots, contrast checks) inside this repo under `.relay/scripts/` (git-ignored) and run it from there. The top menu restyle in `components/nav.tsx` is committed but its browser check never ran: run that check first (375, 768, 1024, 1280 px: no wrapping, no sideways scroll, menus open and close, Escape works), fix anything, then continue with the dashboard.
+
 ## Relay log
 - 2026-12-15T05:28:35.086Z: agy -> claude (usage 97% reached the 95% threshold).
