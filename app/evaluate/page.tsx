@@ -148,7 +148,7 @@ function EvaluateForm() {
       fetch("/api/profile")
         .then((r) => r.json())
         .then((d) => {
-          if (d.resume_text) setUserProfile(d.resume_text);
+          if (d.resume) setUserProfile(d.resume);
         })
         .catch(() => {});
     }

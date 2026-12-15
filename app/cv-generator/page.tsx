@@ -65,26 +65,6 @@ export default function CVGeneratorPage() {
       setResult(data.cv || "");
       setRemainingFree(data.remainingFreeCV ?? null);
       setIsFreeTier(data.freeTier || false);
-
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-
-      if (!reader) {
-        setResult("Error: No response stream");
-        setLoading(false);
-        return;
-      }
-
-      let accumulated = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        accumulated += decoder.decode(value, { stream: true });
-        setResult(accumulated);
-        if (resultRef.current) {
-          resultRef.current.scrollTop = resultRef.current.scrollHeight;
-        }
-      }
     } catch (err) {
       setResult(
         `Error: ${err instanceof Error ? err.message : "Request failed"}`
