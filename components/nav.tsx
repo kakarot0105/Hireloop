@@ -78,7 +78,7 @@ export function Nav() {
 
   const links = [
     { href: "/dashboard", label: "Dashboard" },
-    { href: "/autopilot", label: "Autopilot" },
+    { href: "/autopilot", label: "Run Hireloop" },
     { href: "/profile", label: "Profile" },
     { href: "/search", label: "Search" },
     { href: "/applications", label: "Applications" },

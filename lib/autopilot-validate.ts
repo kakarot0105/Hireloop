@@ -152,12 +152,12 @@ export type ConsentPlan =
  */
 export function planConsent(input: Pick<SettingsInput, 'consent' | 'enabled'>, hasConsent: boolean): ConsentPlan {
   if (input.consent === false) {
-    if (input.enabled === true) return { ok: false, error: 'Autopilot cannot be on without your consent.' }
+    if (input.enabled === true) return { ok: false, error: 'Run Hireloop cannot be on without your consent.' }
     return { ok: true, consent: 'clear', enabled: false }
   }
   const consent = input.consent === true ? 'set' : 'keep'
   if (input.enabled === true && !(hasConsent || input.consent === true)) {
-    return { ok: false, error: 'Give consent in onboarding before turning Autopilot on.' }
+    return { ok: false, error: 'Give consent in onboarding before turning on Run Hireloop.' }
   }
   return { ok: true, consent, enabled: input.enabled }
 }

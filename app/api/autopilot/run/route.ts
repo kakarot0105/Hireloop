@@ -18,7 +18,7 @@ function secretMatches(given: string | null, expected: string): boolean {
 export async function GET(req: NextRequest) {
   const expected = process.env.CRON_SECRET
   if (!expected) {
-    return NextResponse.json({ error: 'CRON_SECRET is not set on the server; the Autopilot cron is disabled.' }, { status: 503 })
+    return NextResponse.json({ error: 'CRON_SECRET is not set on the server; the Run Hireloop cron is disabled.' }, { status: 503 })
   }
   if (!secretMatches(req.headers.get('x-cron-secret'), expected)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(await runTick())
   } catch (e) {
     console.error('autopilot tick failed:', e instanceof Error ? e.message : e)
-    return NextResponse.json({ error: 'Autopilot tick failed' }, { status: 500 })
+    return NextResponse.json({ error: 'Run Hireloop tick failed' }, { status: 500 })
   }
 }
 
@@ -39,6 +39,6 @@ export async function POST() {
     return NextResponse.json(await runForUser(session.user.id))
   } catch (e) {
     console.error('autopilot run failed:', e instanceof Error ? e.message : e)
-    return NextResponse.json({ error: 'Autopilot run failed' }, { status: 500 })
+    return NextResponse.json({ error: 'Run Hireloop failed' }, { status: 500 })
   }
 }

@@ -70,7 +70,7 @@ test('the three groups appear in order with their counts and rows', () => {
 test('links to the Autopilot page without a double slash', () => {
   const { html, text } = renderDigest(data())
   assert.match(html, /href="https:\/\/hireloop\.example\.com\/autopilot"/)
-  assert.match(text, /Open Autopilot: https:\/\/hireloop\.example\.com\/autopilot/)
+  assert.match(text, /Open Hireloop: https:\/\/hireloop\.example\.com\/autopilot/)
 })
 
 test('values from job feeds are escaped', () => {
@@ -114,7 +114,7 @@ test('dry run is stated in the body, the text and the subject', () => {
 
 test('subject line has the day and the three counts, on one line', () => {
   const { subject } = renderDigest(data())
-  assert.equal(subject, 'Autopilot 2026-12-14: 2 applied, 1 needs you, 3 skipped')
+  assert.equal(subject, 'Hireloop 2026-12-14: 2 applied, 1 needs you, 3 skipped')
   const odd = renderDigest(data({ day: '2026-12-14\r\nBcc: x@example.com' }))
   assert.ok(!/[\r\n]/.test(odd.subject))
 })

@@ -97,7 +97,7 @@ export function renderDigest(data: DigestData): RenderedDigest {
     plural(needsUser.length, 'needs you', 'need you'),
     `${skipped.length} skipped`,
   ]
-  const subject = `Autopilot ${day}${data.dryRun ? ' (dry run)' : ''}: ${parts.join(', ')}`.replace(/[\r\n]+/g, ' ')
+  const subject = `Hireloop ${day}${data.dryRun ? ' (dry run)' : ''}: ${parts.join(', ')}`.replace(/[\r\n]+/g, ' ')
 
   const groups: Group[] = [
     { key: 'applied', title: 'Applied', empty: 'Nothing was sent today.', accent: '#40a02b', rows: applied },
@@ -114,24 +114,24 @@ export function renderDigest(data: DigestData): RenderedDigest {
   const html =
     `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#eff1f5">` +
     `<div style="max-width:600px;margin:0 auto;padding:24px 20px;background:#ffffff;${FONT};color:${INK};line-height:1.5">` +
-    `<p style="margin:0 0 4px;font-size:14px;color:${MUTED}">Hireloop Autopilot, ${escapeHtml(day)}</p>` +
-    `<p style="margin:0 0 20px;font-size:16px">${greeting} here is what Autopilot did today.</p>` +
+    `<p style="margin:0 0 4px;font-size:14px;color:${MUTED}">Hireloop daily summary, ${escapeHtml(day)}</p>` +
+    `<p style="margin:0 0 20px;font-size:16px">${greeting} here is what Hireloop did today.</p>` +
     dryNote +
     groups.map(groupHtml).join('') +
     `<p style="margin:0 0 20px;font-size:14px;color:${MUTED}">Still queued: ${escapeHtml(data.queuedCount)}. ` +
     `Room left today: ${escapeHtml(data.capacityLeft)}.</p>` +
-    `<p style="margin:0"><a href="${escapeHtml(dashboard)}" style="display:inline-block;padding:10px 16px;background:#8839ef;color:#ffffff;border-radius:6px;text-decoration:none;font-weight:600">Open Autopilot</a></p>` +
+    `<p style="margin:0"><a href="${escapeHtml(dashboard)}" style="display:inline-block;padding:10px 16px;background:#8839ef;color:#ffffff;border-radius:6px;text-decoration:none;font-weight:600">Open Hireloop</a></p>` +
     `</div></body></html>`
 
   const textGroups = groups
     .map((g) => `${g.title} (${g.rows.length})\n${g.rows.length ? g.rows.map(rowText).join('\n') : g.empty}`)
     .join('\n\n')
   const text = [
-    `Hireloop Autopilot, ${day}`,
+    `Hireloop daily summary, ${day}`,
     data.dryRun ? 'Dry run: forms were filled to check them, but nothing was submitted to any employer.' : '',
     textGroups,
     `Still queued: ${data.queuedCount}. Room left today: ${data.capacityLeft}.`,
-    `Open Autopilot: ${dashboard}`,
+    `Open Hireloop: ${dashboard}`,
   ]
     .filter(Boolean)
     .join('\n\n')
