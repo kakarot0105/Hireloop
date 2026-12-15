@@ -1039,5 +1039,149 @@ export function findUnsupportedNumbers(tailoredMd: string, baseResume: string): 
     if (f.values.some((v) => baseMultipliers.has(v))) continue;
     push(f.label);
   }
+  const vagueRe = /\b(dozens|hundreds|thousands|millions|billions)\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = vagueRe.exec(tailored)) !== null) {
+    const word = m[1].toLowerCase();
+    const v = VAGUE_QUANTITIES[word];
+    if (new RegExp(`\\b${v.stem}s?\\b`, "i").test(base) || (v.suffix !== null && v.suffix.test(base))) continue;
+    push(`number ${word}`);
+  }
+  return out;
+}
+
+// Plural quantity words read as a count ("dozens of services" for 12). Each is
+// supported only when the base resume uses the same word ("3 million" backs
+// "millions") or a figure with the matching suffix ("3M" backs "millions").
+const VAGUE_QUANTITIES: Record<string, { stem: string; suffix: RegExp | null }> = {
+  dozens: { stem: "dozen", suffix: null },
+  hundreds: { stem: "hundred", suffix: null },
+  thousands: { stem: "thousand", suffix: /\d\s?[kK](?![A-Za-z0-9])/ },
+  millions: { stem: "million", suffix: /\d\s?(?:M|MM|mm)(?![A-Za-z0-9])/ },
+  billions: { stem: "billion", suffix: /\d\s?[bB](?![A-Za-z0-9])/ },
+};
+
+// A figure written in digits, with an optional percent, scale or multiplier
+// suffix: "35%", "3 million", "$1.5M", "1,200", "3x". The left boundary is
+// consumed (no lookbehind on the es2017 target), so "p95", "EC2" and "S3" are
+// not figures.
+const FIGURE_RE =
+  /(^|[^A-Za-z0-9.,])(\d{1,3}(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?)(\s?%|\s?(?:percent|per cent)\b|\s?(?:thousand|million|billion)\b|[kKmMbB](?![A-Za-z0-9])|\s?[x×](?![A-Za-z0-9]))?/gi;
+
+function figureKey(num: string, suffix: string): string {
+  const n = Number(num.replace(/,/g, ""));
+  const s = suffix.trim().toLowerCase();
+  if (s === "x" || s === "×") return `${n}x`;
+  const scale = s === "k" || s === "thousand" ? 1e3 : s === "m" || s === "million" ? 1e6 : s === "b" || s === "billion" ? 1e9 : 1;
+  return String(Math.round(n * scale * 1000) / 1000);
+}
+
+function figureKeys(text: string): Set<string> {
+  const keys = new Set<string>();
+  FIGURE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = FIGURE_RE.exec(text)) !== null) keys.add(figureKey(m[2], m[3] ?? ""));
+  FIGURE_RE.lastIndex = 0;
+  for (const f of wordFigures(text)) for (const v of f.values) keys.add(v);
+  for (const f of multiplierFigures(text)) for (const v of f.values) keys.add(v);
+  return keys;
+}
+
+/**
+ * Figures in the base resume's bullets and paragraphs that the tailored resume
+ * no longer contains: "3 million", "900", "35%", "halving". A figure counts as
+ * kept when the same value appears anywhere in the tailored text, however it is
+ * written ("35 percent", "3M"). Headings and the contact line are skipped; the
+ * structure check keeps those. Small numbers in words ("three engineers") are
+ * not counted. Returns figure labels as written in the base, de-duplicated.
+ */
+export function findDroppedNumbers(tailoredMd: string, baseResume: string): string[] {
+  const kept = figureKeys(asText(tailoredMd));
+  const out: string[] = [];
+  const push = (label: string) => {
+    if (out.indexOf(label) === -1) out.push(label);
+  };
+  for (const line of asText(baseResume).replace(/\r\n?/g, "\n").split("\n")) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    if (line.search(EMAIL_RE) !== -1 || PHONE_RE.test(line)) continue;
+    FIGURE_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = FIGURE_RE.exec(line)) !== null) {
+      if (!kept.has(figureKey(m[2], m[3] ?? ""))) push(`${m[2]}${m[3] ?? ""}`.trim());
+    }
+    FIGURE_RE.lastIndex = 0;
+    for (const f of wordFigures(line)) {
+      if (f.significant && !f.values.some((v) => kept.has(v))) push(f.label.replace(/^number /, ""));
+    }
+    for (const f of multiplierFigures(line)) {
+      if (!f.values.some((v) => kept.has(v))) push(f.label.replace(/^number /, ""));
+    }
+  }
+  return out;
+}
+
+/** True for a word at the start of a line, bullet or sentence, where a capital proves nothing. */
+function atSentenceStart(text: string, pos: number): boolean {
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  const prefix = text.slice(lineStart, pos);
+  return /^\s*(?:[-*•]\s*)?(?:#+\s*)?(?:\*\*)?$/.test(prefix) || /[.!?:]\s+(?:\*\*)?$/.test(prefix);
+}
+
+const TOKEN_RE = /[A-Za-z0-9.+#]+/g;
+
+/**
+ * Give job keywords in `text` the capitals the base resume uses, so a draft
+ * that writes "typescript", "github actions" or "ci/cd" gets "TypeScript",
+ * "GitHub Actions" and "CI/CD" back. Only all-lowercase words inside a match
+ * of one of `terms` change. A word is recapitalised only when the base writes
+ * it with capitals somewhere other than the start of a line or sentence, and
+ * never writes it in lowercase. Case-sensitive names ("Go") are left alone.
+ */
+export function restoreKeywordCase(text: string, baseResume: string, terms: string[]): string {
+  let out = asText(text);
+  const base = asText(baseResume);
+  for (const raw of Array.isArray(terms) ? terms : []) {
+    const term = asText(raw).trim();
+    if (!term) continue;
+    const re = buildMatcher(term).insensitive;
+    if (!re) continue;
+    const casing = new Map<string, string>();
+    const lowercase = new Set<string>();
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(base)) !== null) {
+      TOKEN_RE.lastIndex = 0;
+      let w: RegExpExecArray | null;
+      while ((w = TOKEN_RE.exec(m[0])) !== null) {
+        const word = w[0].replace(/\.+$/, "");
+        const lower = word.toLowerCase();
+        if (!word) continue;
+        if (word === lower) {
+          lowercase.add(lower);
+          continue;
+        }
+        const titleOnly = word.charAt(0) + lower.slice(1) === word;
+        if (titleOnly && atSentenceStart(base, m.index + w.index)) continue;
+        if (!casing.has(lower)) casing.set(lower, word);
+        // "APIs" also gives "API".
+        if (/[A-Za-z]s$/.test(word) && word.length > 2 && !casing.has(lower.slice(0, -1))) {
+          casing.set(lower.slice(0, -1), word.slice(0, -1));
+        }
+      }
+      if (m[0].length === 0) re.lastIndex++;
+    }
+    re.lastIndex = 0;
+    for (const lower of lowercase) casing.delete(lower);
+    if (!casing.size) continue;
+    out = out.replace(re, (match) =>
+      match.replace(TOKEN_RE, (w) => {
+        const core = w.replace(/\.+$/, "");
+        if (core !== core.toLowerCase()) return w;
+        const c = casing.get(core);
+        return c ? c + w.slice(core.length) : w;
+      }),
+    );
+    re.lastIndex = 0;
+  }
   return out;
 }

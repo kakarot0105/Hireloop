@@ -12,6 +12,7 @@ import {
   buildRewritePrompt,
   findStructureProblems,
   findThirdPersonCoverNote,
+  stripInlineEmphasis,
   MAX_REWRITES,
   COVER_NOTE_MARKER,
   RESUME_CAP,
@@ -30,6 +31,8 @@ const fabricated = fixture('tailored-frontend-fabricated.md')
 const clean = fixture('tailored-frontend-clean.md')
 const jobBackend = fixture('job-backend.txt')
 const resumeBackend = fixture('resume-backend.md')
+// A real Groq draft: lowercase bold keywords, figures dropped, "12 services" turned into "dozens".
+const vagueDraft = fixture('tailored-backend-vague.md')
 
 const emptyRow = () => ({ resume_md: null, cover_note: null, ats_score: null, tries: 0, tokens_used: 0 })
 
@@ -280,7 +283,10 @@ test('prompt caps: resume part <= 6,000 chars, requirements <= 2,500', async () 
   const hugeJob = jobBackend + '\nRequirements\n' + Array.from({ length: 300 }, (_, i) => `- Requirement ${i}: TypeScript and Node.js`).join('\n')
   assert.ok(hugeResume.length > 6000 && hugeJob.length > 2500)
 
-  const fake = fakeChat([`${resumeBackend}\n${COVER_NOTE_MARKER}\nThanks for reading.`])
+  // The reply leaves out the 400 extra bullets, so their figures count as
+  // dropped and the draft is rewritten; only the first prompt matters here.
+  const reply = `${resumeBackend}\n${COVER_NOTE_MARKER}\nThanks for reading.`
+  const fake = fakeChat([reply, reply, reply])
   const { deps: d } = deps(fake.chat)
   await tailorForJob(d, { baseResume: hugeResume, jobText: hugeJob, jobTitle: 'Backend', company: 'X', minAts: 0, row: emptyRow() })
   const user = fake.calls[0].user
@@ -291,14 +297,20 @@ test('prompt caps: resume part <= 6,000 chars, requirements <= 2,500', async () 
   assert.ok(reqPart.trim().length <= 2500, `requirements part ${reqPart.length}`)
   // Supported keywords only: terraform is in the job but not the resume.
   const supportedLine = user.split('\n').find((l) => l.startsWith(LABEL_SUPPORTED)) ?? ''
-  assert.match(supportedLine, /typescript/)
-  assert.doesNotMatch(supportedLine, /terraform/)
+  // Spelled as the base resume spells them, not lower-cased.
+  assert.match(supportedLine, /TypeScript/)
+  assert.match(supportedLine, /Node\.js/)
+  assert.doesNotMatch(supportedLine, /typescript/)
+  assert.doesNotMatch(supportedLine, /terraform/i)
 
   // The system prompt states the truthfulness rule.
   const p = buildTailorPrompt({ baseResume: 'x', requirements: 'y', supported: [], jobTitle: 'T', company: 'C' })
   assert.match(p.system, /Never add an employer, job title, date, degree, certification, number or skill/)
   assert.match(p.system, new RegExp(COVER_NOTE_MARKER))
   assert.match(p.system, /Do not add any number, percentage, date or metric that is not in the base resume/)
+  assert.match(p.system, /Keep every number, percentage and metric of the base resume/)
+  assert.match(p.system, /Do not bold, italicise or otherwise mark individual words/)
+  assert.doesNotMatch(p.system, /whole-line \*\*bold\*\*/)
 })
 
 // ---------------------------------------------------------------------------
@@ -431,4 +443,85 @@ test('buildRewritePrompt restores headings verbatim', () => {
   assert.match(p.user, /word for word/)
   assert.match(p.user, /### Software Engineer, Cartwheel Commerce \(2018 - 2021\)/)
   assert.match(p.user, /## Education/)
+})
+
+const acmeInput = (row = emptyRow(), minAts = 0) => ({
+  baseResume: resumeBackend,
+  jobText: jobBackend,
+  jobTitle: 'Software Engineer',
+  company: 'Acme',
+  minAts,
+  row,
+})
+
+test('stripInlineEmphasis: keyword bold goes, whole-line bold and the base resume\'s own bold stay', () => {
+  const base = '# Name\n\n**Open to relocation**\n\n- Led the **Atlas** migration'
+  const md = '**Open to relocation**\n- Built **typescript** services for the **Atlas** migration\n- **Whole bullet bold**'
+  assert.equal(
+    stripInlineEmphasis(md, base),
+    '**Open to relocation**\n- Built typescript services for the **Atlas** migration\n- **Whole bullet bold**',
+  )
+})
+
+test('tailorForJob: keyword bold is removed and capitals restored before the draft is checked and saved', async () => {
+  const shouty = resumeBackend.replace(
+    'in TypeScript and Node.js. I design REST APIs',
+    'in **typescript** and **node.js**. I design **rest apis**',
+  )
+  assert.notEqual(shouty, resumeBackend)
+  const fake = fakeChat([`${shouty}\n${COVER_NOTE_MARKER}\nI build **typescript** services and would like to do that at Acme.`])
+  const { deps: d, progress } = deps(fake.chat)
+  const res = await tailorForJob(d, acmeInput())
+  assert.equal(res.status, 'tailored')
+  assert.equal(res.tries, 1)
+  assert.match(res.resume_md ?? '', /in TypeScript and Node\.js\. I design REST APIs/)
+  assert.doesNotMatch(res.resume_md ?? '', /\*\*/)
+  assert.equal(res.cover_note, 'I build TypeScript services and would like to do that at Acme.')
+  assert.doesNotMatch(progress[0].resume_md, /\*\*typescript/)
+})
+
+test('tailorForJob: a draft that drops figures or says "dozens" is rewritten with the base lines to restore', async () => {
+  const faithful = `${resumeBackend}\n${COVER_NOTE_MARKER}\nI build payment services in TypeScript and would like to do that at Acme.`
+  const fake = fakeChat([vagueDraft, faithful])
+  const { deps: d } = deps(fake.chat)
+  const res = await tailorForJob(d, acmeInput())
+  assert.equal(res.status, 'tailored')
+  assert.equal(res.tries, 2)
+  assert.equal(fake.calls[1].task, 'rewrite')
+  const user = fake.calls[1].user
+  assert.match(user, /KEEP every figure of the base resume/)
+  const after = user.slice(user.indexOf('KEEP every figure')).split('\n').slice(1)
+  const keep = after.slice(0, after.findIndex((l) => !l.startsWith('- '))).join('\n')
+  assert.match(keep, /^- Built the reconciliation service in TypeScript on Node\.js that matches 3 million card transactions a day$/m)
+  assert.match(keep, /^- Added Redis caching for merchant lookups, reducing database load by 35%$/m)
+  assert.match(keep, /^- Introduced Datadog dashboards and alerts, halving pages per week$/m)
+  // Bullets whose figures were kept, or that have none, are not listed.
+  assert.doesNotMatch(keep, /CI\/CD with GitHub Actions/)
+  assert.doesNotMatch(keep, /Kafka consumer/)
+  assert.match(user, /REMOVE these claims[^\n]*number dozens/)
+  assert.match(res.resume_md ?? '', /reducing database load by 35%/)
+})
+
+test('tailorForJob: a truthful draft that keeps dropping figures is still used after the last try', async () => {
+  const lossy = vagueDraft.replace('dozens of services', 'services')
+  assert.notEqual(lossy, vagueDraft)
+  const fake = fakeChat([lossy, lossy, lossy])
+  const { deps: d } = deps(fake.chat)
+  const res = await tailorForJob(d, acmeInput())
+  assert.equal(res.status, 'tailored')
+  assert.equal(res.reason, null)
+  assert.equal(res.tries, 1 + MAX_REWRITES)
+  assert.match(res.resume_md ?? '', /Migrated services from EC2 to EKS/)
+  assert.match(res.resume_md ?? '', /in TypeScript and Node\.js/)
+})
+
+test('tailorForJob: an earlier truthful draft is kept when a rewrite makes things worse', async () => {
+  const lossy = vagueDraft.replace('dozens of services', 'services')
+  const invented = vagueDraft.replace('dozens of services', '60 services')
+  const fake = fakeChat([lossy, invented, invented])
+  const { deps: d } = deps(fake.chat)
+  const res = await tailorForJob(d, acmeInput())
+  assert.equal(res.status, 'tailored')
+  assert.match(res.resume_md ?? '', /Migrated services from EC2 to EKS/)
+  assert.doesNotMatch(res.resume_md ?? '', /60 services/)
 })
