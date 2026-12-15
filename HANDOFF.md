@@ -53,12 +53,17 @@ STEPS
   - `app/api/autopilot/activity/route.ts`: selects `description` only to compute signals; every list row and the single `?id=` row now has `signals` and never `description`; the list response has `needsSponsorship` (the user's `answers.sponsorship === 'yes'`).
   - `app/autopilot/page.tsx`: `Row.signals`, `Activity.needsSponsorship`; `RowItem` renders up to three `SignalChip`s under the match line; `ResumeModal` has a "From the job listing" block with all chips and a one-line note on where they come from.
   - Tests: `tests/job-signals.test.ts` (+4, now 20), `tests/integration/api-keys.itest.ts` (+1 route test). Results: `tsc --noEmit` clean, `npm test` 319/319, `npm run test:integration` 16/16.
+- Step 5 (checks): all four required checks pass on 2026-12-15, on the tree as committed in "relay: step 5" (no code changed in this step; only `HANDOFF.md`).
+  - `node_modules/.bin/tsc --noEmit`: exit 0, no output.
+  - `npm test`: 319/319 pass.
+  - Migration `010_visa_filters.sql` re-applied to `hireloop_it_main` and `hireloop_e2e` (exit 0 on both; only "already exists, skipping" notices, so it is confirmed safe to run twice). It is the only new migration on this branch.
+  - `npm run test:integration` (with the goal's `DATABASE_URL` / `API_KEY_ENCRYPTION_KEY`): 16/16 pass.
+  - `next build` (exact command from goal step 5): exit 0, no warnings or errors in the log; `/autopilot` 9.97 kB, `/onboarding` 12.8 kB. The build only writes `.next/` (git-ignored); `git status` is clean afterwards.
 
 ## Next steps
-1. Run all required checks: `node_modules/.bin/tsc --noEmit`, `npm test`, apply any new migration to `hireloop_it_main` and `hireloop_e2e` (010 is already applied to both), `npm run test:integration`, and `next build` (exact build command is in goal step 5).
-2. Browser check: also look at the new "Visa and contract filters" block in onboarding step 2 and at the new chips (dashboard rows, and the "From the job listing" block in the "Tailored resume" dialog) at 375 and 1280 px; none of these have been seen in a browser yet. Check that the chips wrap cleanly under the match line at 375 px and that the account that needs sponsorship sees "Sponsorship not stated" on rows whose listing says nothing. Copy `/private/tmp/claude-501/s/657253280647/scratchpad/e2e/fixture-server.mjs` to `.relay/scripts/fixture-server.mjs`, add the two fixture jobs ("we are unable to sponsor visas" and "C2C welcome"), run on port 4412, start the app (`HL_REPO="$(pwd)" HL_PORT=3417 FIXTURE_PORT=4412` if preload supports it, else add an integration test for selection logic), sign up an `@example.test` account needing sponsorship, run, and screenshot the dashboard at 375px and 1280px into `.relay/screens/`.
-3. Push this branch to `origin`, open ONE draft PR targeting PR #8's head branch (`gh pr view 8 --json headRefName`). The body MUST say that step 3 (H-1B sponsor history from the USCIS H-1B Employer Data Hub) did not run and waits for the owner's OK: no USCIS file was downloaded, no H-1B counts are shown anywhere. Then set `STATUS: DONE` in `HANDOFF.md`.
-4. (Only if the owner later adds `OWNER APPROVED USCIS DOWNLOAD: yes` at the end of the task text or `HANDOFF.md` before the PR is opened) do goal step 3 as written, then add the H-1B chip to the detail view and update the PR text.
+1. Browser check: also look at the new "Visa and contract filters" block in onboarding step 2 and at the new chips (dashboard rows, and the "From the job listing" block in the "Tailored resume" dialog) at 375 and 1280 px; none of these have been seen in a browser yet. Check that the chips wrap cleanly under the match line at 375 px and that the account that needs sponsorship sees "Sponsorship not stated" on rows whose listing says nothing. Copy `/private/tmp/claude-501/s/657253280647/scratchpad/e2e/fixture-server.mjs` to `.relay/scripts/fixture-server.mjs`, add the two fixture jobs ("we are unable to sponsor visas" and "C2C welcome"), run on port 4412, start the app (`HL_REPO="$(pwd)" HL_PORT=3417 FIXTURE_PORT=4412` if preload supports it, else add an integration test for selection logic), sign up an `@example.test` account needing sponsorship, run, and screenshot the dashboard at 375px and 1280px into `.relay/screens/`. If the browser check leads to any code change, re-run the four checks (see "How to run tests") before the PR step.
+2. Push this branch to `origin`, open ONE draft PR targeting PR #8's head branch (`gh pr view 8 --json headRefName`), title "Visa-friendly job filters: sponsorship, H-1B history, cap-exempt, C2C", body as in goal step 7 (under "what was verified" use the results in Done "Step 5 (checks)" plus the browser check). The body MUST say that step 3 (H-1B sponsor history from the USCIS H-1B Employer Data Hub) did not run and waits for the owner's OK: no USCIS file was downloaded, no H-1B counts are shown anywhere. Then set `STATUS: DONE` in `HANDOFF.md`.
+3. (Only if the owner later adds `OWNER APPROVED USCIS DOWNLOAD: yes` at the end of the task text or `HANDOFF.md` before the PR is opened) do goal step 3 as written, then add the H-1B chip to the detail view and update the PR text.
 
 ## Decisions
 - `lib/job-signals.ts` exports pure functions (`detectSponsorship`, `detectContractType`, `detectCapExempt`, `detectJobSignals`) with zero project runtime imports and erasable TypeScript only so `node --experimental-strip-types` loads it directly like `lib/job-sources.ts` and `lib/form-fill.ts`.
@@ -91,6 +96,8 @@ STEPS
 - New `SignalChip` instead of new `StatusChip` variants: `StatusChipVariant` names are application statuses and each has a status dot; a listing fact with a dot next to the status chip read as a second status. `SignalChip` reuses the exact chip shape (`CHIP_BASE`) and the existing colour pairs (green = sponsors, red = no sponsorship, blue = C2C and cap-exempt, neutral = not stated / W2 only / Contract), so no new colours and the AA-checked pairs are unchanged.
 - The detail block has a note: "Read from the listing's own wording ... Check the listing before you rely on it", and adds "cap-exempt is a guess from the employer's name or description" when that chip shows, to keep to "never present a guess as a fact".
 - Chips are in a `<ul aria-label="From the job listing">` so a screen reader hears where they come from.
+- Checks step: migration 010 was re-applied to both test databases even though it was already there, because the goal says to apply new migrations before the integration run and the file is written to be safe to run twice; this also proved the "safe to run twice" claim in its header.
+- Checks step: the build was run with the goal's placeholder environment values exactly as written (no `.env` file was read); its log went to the session scratchpad, not the repo.
 
 ## Ruled out
 - Regex lookbehind (`(?<=...)` / `(?<!...)`), `String.prototype.matchAll`, `/s` flag, and named capture groups: ruled out because `tsconfig.json` has `"target": "es2017"`.
@@ -112,6 +119,7 @@ STEPS
 - Showing "Sponsorship not stated" on every row for every user, or a "Full time" chip: ruled out as clutter; see Decisions for where "not stated" does show.
 - Adding chips to `app/applications/page.tsx` (manual tracker): ruled out, that list is not Run Hireloop data and has no stored listing description to read.
 - A separate detail page or a new dialog for skipped rows (which have no resume, so no dialog): not built; their chips are on the row itself, and a skipped-for-sponsorship row also carries the plain reason text.
+- Checks step: fixing or changing any code "while here": nothing failed, so nothing was touched. Running the browser check or opening the PR in the same step: ruled out, one step per turn.
 
 ## How to run tests
 - Typecheck: `node_modules/.bin/tsc --noEmit` (requires `BypassSandbox: true` in this worktree because `node_modules` is a symlink to `../Hireloop/node_modules`)
@@ -119,6 +127,7 @@ STEPS
 - All unit tests: `npm test` (requires `BypassSandbox: true` due to symlinked `node_modules`)
 - Integration tests (need the local Postgres in colima; migration 010 is already applied to `hireloop_it_main` and `hireloop_e2e`): `DATABASE_URL=postgresql://hireloop@127.0.0.1:54329/hireloop_it_main API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' npm run test:integration` (outside the sandbox)
 - Apply a migration to a local test DB: `colima ssh --profile default -- sudo chroot /srv/pgroot su postgres -c "psql -h 127.0.0.1 -p 54329 -U hireloop -d <db> -q" < migrations/<file>.sql`
+- Production build (outside the sandbox, about a minute; needs no database connection, the `DATABASE_URL` is a placeholder): `NEXT_PUBLIC_APP_URL=http://localhost:3000 BETTER_AUTH_URL=http://localhost:3000 BETTER_AUTH_SECRET='ci-test-secret-min-32-characters-long!!' API_KEY_ENCRYPTION_KEY='ci-encryption-key-32-chars-xxxx!!' DATABASE_URL=postgresql://hireloop:hireloop@localhost:5432/hireloop node node_modules/next/dist/bin/next build`
 
 ## Notes for the next agent
 - `OWNER APPROVED USCIS DOWNLOAD: yes` is NOT at the end of `HANDOFF.md`, so Step 3 should be skipped unless the owner adds that line before Step 3 runs.
@@ -141,6 +150,10 @@ STEPS
 - In Playwright, chips can be found with `ul[aria-label="From the job listing"] li`.
 - `rtk` rewrites `grep` output in this shell into a summary; use the Grep tool or `sed -n` when exact lines are needed.
 - Checks after this step: `tsc --noEmit` clean, `npm test` 319/319, integration 16/16. The production build (`next build`) was NOT run in this step; it is the next step.
+- Checks step (goal step 5) done on 2026-12-15: tsc clean, unit 319/319, integration 16/16, build exit 0. `OWNER APPROVED USCIS DOWNLOAD: yes` was still absent at that time.
+- The build leaves a production `.next/` in the worktree. If the browser check starts the app in dev mode and it behaves oddly (stale chunks), delete `.next/` first; it is git-ignored and safe to remove.
+- `.relay/` is ignored through the main checkout's `.git/info/exclude`, so scripts and screenshots saved there never show in `git status`.
+- Next step is the browser check; `.relay/scripts/` and `.relay/screens/` have not been created or checked by this step, and the fixture server copy does not exist yet.
 
 ## Relay log
 - 2026-12-15T07:20:04.770Z: agy -> claude (usage 99% reached the 95% threshold).
