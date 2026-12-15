@@ -41,30 +41,32 @@ STEPS
   - `fix-ai-limits` (`93321a7`): clean auto-merge keeping both `RunSummary.checked` and the widened `stopped` union (`'busy' | 'key_rejected'`). Changed: `app/api/autopilot/keys/route.ts`, `app/autopilot/keys/page.tsx`, `lib/ai-providers.ts`, `lib/ai-router.ts`, `lib/autopilot-server.ts`, `lib/autopilot.ts`, `tests/ai-router.test.ts`.
   - `fix-truth-checks` (`6d8fc85`): clean auto-merge. Changed: `lib/ats.ts`, `lib/autopilot-server.ts`, `lib/autopilot.ts`, `lib/tailor.ts`, `tests/ats.test.ts`, `tests/autopilot.test.ts`, `tests/tailor.test.ts`.
 - Verified `node_modules/.bin/tsc --noEmit` (0 errors) and `npm test` (275/275 passing).
+- Changed default minimum ATS score for new users from 80 to 60 and added a "Remove saved key" button in Settings (`lib/autopilot-validate.ts`, `app/onboarding/page.tsx`, `app/settings/settings-page-client.tsx`, `tests/autopilot-validate.test.ts`); verified `tsc --noEmit` (0 errors) and `npm test` (276/276 passing).
 
 ## Next steps
-1. Update default minimum ATS score from 80 to 60 in `lib/autopilot-validate.ts` (`DEFAULTS.minAts`), `app/onboarding/page.tsx`, and any tests assuming 80; add a "Remove saved key" button in `app/settings/settings-page-client.tsx` posting `{"clearAiApiKey": true}` to `/api/settings` and showing whether it worked.
-2. Run all checks (`tsc --noEmit`, `npm test`, `npm run test:integration` against Colima Postgres on 127.0.0.1:54329, and `next build`) and fix any failures.
-3. Run browser E2E verification against `http://localhost:3413` using `start-e2e.sh` and Playwright (signup, onboarding PDF upload + consent, Run now summary, responsive nav at 768/1024/1280px, `/privacy` signed out, forgot password neutral message, delete account), saving screenshots to `.relay/screens/` without committing them; fix any issues and re-run step 2 checks.
-4. Push branch to origin and open ONE draft PR into `main` (without merging).
-5. Set `STATUS: DONE` in `HANDOFF.md`.
+1. Run all checks (`tsc --noEmit`, `npm test`, `npm run test:integration` against Colima Postgres on 127.0.0.1:54329, and `next build`) and fix any failures.
+2. Run browser E2E verification against `http://localhost:3413` using `start-e2e.sh` and Playwright (signup, onboarding PDF upload + consent, Run now summary, responsive nav at 768/1024/1280px, `/privacy` signed out, forgot password neutral message, delete account), saving screenshots to `.relay/screens/` without committing them; fix any issues and re-run step 1 checks.
+3. Push branch to origin and open ONE draft PR into `main` (without merging).
+4. Set `STATUS: DONE` in `HANDOFF.md`.
 
 ## Decisions
 - Merged each helper branch as soon as it committed with a clean worktree (`fix-account`, then `fix-ai-limits`, then `fix-truth-checks`).
 - Kept both imports (`GROQ_MODEL_CHOICES` and `DeleteAccountSection`) when resolving the merge conflict in `app/settings/settings-page-client.tsx`.
 - Committed `fix-ai-limits` and `fix-truth-checks` merge commits directly with `-m ... -m "Co-Authored-By: Claude <noreply@anthropic.com>"` (the environment has `GIT_EDITOR=false`, so `git merge --no-ff` pauses after auto-merge; also ensures merge commit messages do not mention any model name).
+- Kept `tests/migration.test.ts` checking `migrations/005_autopilot.sql` (`DEFAULT 80`) and `tests/autopilot.test.ts` explicit `min_ats: 80` fixture intact because neither tests `DEFAULTS.minAts` (migration 008 alters the DB default to 60); added a unit test in `tests/autopilot-validate.test.ts` asserting `DEFAULTS.minAts === 60`.
+- Rendered the "Remove saved key" button in `app/settings/settings-page-client.tsx` whenever `hasAiKey` is true, and displayed a persistent status/alert message (`aiKeyStatus`) below the field after `POST /api/settings` with `{ clearAiApiKey: true }` (and cleared it on `Save Settings`).
 
 ## Ruled out
 - (nothing yet)
 
 ## How to run tests
 - Typecheck: `node_modules/.bin/tsc --noEmit` (needs `BypassSandbox: true` in this worktree because `node_modules` is a symlink to `../Hireloop/node_modules`)
-- Unit tests: `npm test` (runs `node --experimental-strip-types --test "tests/**/*.test.ts"`; 275/275 pass after the 3 merges)
+- Unit tests: `npm test` (runs `node --experimental-strip-types --test "tests/**/*.test.ts"`; 276/276 pass)
 - Integration tests & build: see Step 3 in Goal (`npm run test:integration` against Colima Postgres on `127.0.0.1:54329`, and `next build` — not run yet in this session)
 
 ## Notes for the next agent
 - Because this is a git worktree (`.git` points to `/Users/bulmanik/Documents/GitHub/Hireloop/.git/worktrees/hl-fix-ui` and `node_modules` symlinks to `../Hireloop/node_modules`), git commands and `node_modules/.bin/tsc` / `npm test` fail in Standard Sandbox Mode and require `BypassSandbox: true`.
 - `GIT_EDITOR` / `core.editor` is `false`, so `git merge --no-ff` leaves the merge staged for `git commit -m ...` even when there are no conflicts.
-- `fix-account` added `tests/integration/account-delete.itest.ts` (in addition to existing integration tests); verify all integration tests and `next build` in the checks step after doing the `minAts` 60 + "Remove saved key" step.
+- `fix-account` added `tests/integration/account-delete.itest.ts` (in addition to existing integration tests); verify all integration tests and `next build` in the checks step, and ensure any new migration files (such as `008_autopilot_min_ats_default.sql`) are applied to `hireloop_it_main` and `hireloop_e2e` if not already applied.
 
 ## Relay log

@@ -23,7 +23,7 @@ export const LIMITS = {
   seniorityItem: 40,
 }
 
-export const DEFAULTS = { dailyCap: 20, minAts: 80, minMatch: 60 }
+export const DEFAULTS = { dailyCap: 20, minAts: 60, minMatch: 60 }
 
 /** Integer clamped to [min, max]; anything not a finite number gives def. */
 export function clampInt(v: unknown, min: number, max: number, def: number): number {

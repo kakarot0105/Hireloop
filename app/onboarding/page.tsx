@@ -106,7 +106,7 @@ export default function OnboardingPage() {
   const [consent, setConsent] = useState(false);
   // Kept as typed so an out-of-range number shows the allowed range instead of being clamped.
   const [cap, setCap] = useState("20");
-  const [minAts, setMinAts] = useState("80");
+  const [minAts, setMinAts] = useState("60");
   const [minMatch, setMinMatch] = useState("60");
   const [blocklist, setBlocklist] = useState("");
   const [dryRun, setDryRun] = useState(true);

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {
+  DEFAULTS,
   allowRequest,
   answerErrors,
   clampInt,
@@ -14,6 +15,10 @@ import {
   stringList,
 } from '../lib/autopilot-validate.ts'
 import { extractContacts, splitFullName } from '../lib/resume-contacts.ts'
+
+test('DEFAULTS starts new users at minAts 60', () => {
+  assert.deepEqual(DEFAULTS, { dailyCap: 20, minAts: 60, minMatch: 60 })
+})
 
 test('clampInt clamps and falls back', () => {
   assert.equal(clampInt(0, 1, 50, 20), 1)

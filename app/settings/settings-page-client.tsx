@@ -57,6 +57,8 @@ export function SettingsPageClient() {
   // UI State
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [clearingAiKey, setClearingAiKey] = useState(false);
+  const [aiKeyStatus, setAiKeyStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [fetching, setFetching] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [activeTab, setActiveTab] = useState<"ai" | "scraping" | "notifications">("ai");
@@ -118,6 +120,7 @@ export function SettingsPageClient() {
   async function handleSave() {
     setLoading(true);
     setSaved(false);
+    setAiKeyStatus(null);
     try {
       const res = await fetch("/api/settings", {
         method: "POST",
@@ -153,6 +156,50 @@ export function SettingsPageClient() {
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleClearAiKey() {
+    setClearingAiKey(true);
+    setSaved(false);
+    setAiKeyStatus(null);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearAiApiKey: true }),
+      });
+
+      if (res.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setAiKeyStatus({
+          ok: false,
+          text: data.error || "Could not remove saved key. Try again.",
+        });
+        return;
+      }
+
+      setHasAiKey(false);
+      setAiApiKey("");
+      setAiKeyStatus({ ok: true, text: "Saved AI key removed." });
+
+      const settingsRes = await fetch("/api/settings");
+      if (settingsRes.ok) {
+        const data = await settingsRes.json();
+        applySettings(data.settings ?? null);
+      }
+    } catch {
+      setAiKeyStatus({
+        ok: false,
+        text: "Could not reach the server. Check your connection and try again.",
+      });
+    } finally {
+      setClearingAiKey(false);
     }
   }
 
@@ -237,18 +284,41 @@ export function SettingsPageClient() {
                   </span>
                 )}
               </Label>
-              <input
-                id="aiApiKey"
-                type="password"
-                placeholder={
-                  hasAiKey
-                    ? "•••••••••••••••• (enter to change)"
-                    : `Enter your ${provider} API key`
-                }
-                value={aiApiKey}
-                onChange={(e) => setAiApiKey(e.target.value)}
-                className={inputClass}
-              />
+              <div className="mt-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                <input
+                  id="aiApiKey"
+                  type="password"
+                  placeholder={
+                    hasAiKey
+                      ? "•••••••••••••••• (enter to change)"
+                      : `Enter your ${provider} API key`
+                  }
+                  value={aiApiKey}
+                  onChange={(e) => setAiApiKey(e.target.value)}
+                  className={`${inputClass} !mt-0 flex-1`}
+                />
+                {hasAiKey && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={handleClearAiKey}
+                    disabled={clearingAiKey || loading || fetching}
+                    className="shrink-0 whitespace-nowrap"
+                  >
+                    {clearingAiKey ? "Removing..." : "Remove saved key"}
+                  </Button>
+                )}
+              </div>
+              {aiKeyStatus && (
+                <p
+                  role={aiKeyStatus.ok ? "status" : "alert"}
+                  className={`text-xs mt-1.5 ${
+                    aiKeyStatus.ok ? "text-ctp-green" : "text-ctp-red"
+                  }`}
+                >
+                  {aiKeyStatus.text}
+                </p>
+              )}
               <p className="text-xs text-ctp-subtext0 mt-1">
                 Your API key is encrypted and stored securely. We recommend using your own key for unlimited usage.
               </p>
