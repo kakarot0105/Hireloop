@@ -298,12 +298,16 @@ export function Nav() {
                     }`}
                     aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
                     aria-expanded={bellOpen}
+                    aria-controls="nav-notifications"
                   >
                     <BellIcon unread={unread} />
                   </button>
 
                   {bellOpen && (
-                    <div className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] bg-ctp-mantle/95 backdrop-blur-md border border-ctp-surface2/90 rounded-xl shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_18px_40px_-12px_rgba(0,0,0,0.7)] overflow-hidden z-50">
+                    <div
+                      id="nav-notifications"
+                      className="fixed left-4 right-4 top-[64px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 bg-ctp-mantle/95 backdrop-blur-md border border-ctp-surface2/90 rounded-xl shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06),0_18px_40px_-12px_rgba(0,0,0,0.7)] overflow-hidden z-50"
+                    >
                       <div className="px-4 py-2.5 border-b border-ctp-surface1/80 flex items-center justify-between">
                         <span className="font-mono text-[11px] font-semibold text-ctp-overlay2 uppercase tracking-[0.14em]">
                           Notifications
@@ -408,7 +412,10 @@ export function Nav() {
 
         {/* Menu below the desktop width */}
         {mobileMenuOpen && session && (
-          <div id="nav-mobile" className="lg:hidden border-t border-ctp-surface1/80 py-3 space-y-3">
+          <div
+            id="nav-mobile"
+            className="lg:hidden border-t border-ctp-surface1/80 py-3 space-y-3 max-h-[calc(100dvh-3.5rem)] overflow-y-auto"
+          >
             <div>
               <p className="px-3 pb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ctp-overlay2">
                 Navigation
