@@ -38,6 +38,8 @@ export interface TailorDeps {
     | "splitSupported"
     | "findUnsupportedClaims"
     | "findUnsupportedNumbers"
+    | "findDroppedNumbers"
+    | "restoreKeywordCase"
     | "requirementsExcerpt"
   >;
   /** Called after every AI call so the caller can save the row. */
@@ -91,7 +93,9 @@ export const LABEL_BASE = "BASE RESUME:";
 export const LABEL_DRAFT = "CURRENT DRAFT:";
 
 const FORMAT_RULES = [
-  "Write the resume in markdown, because the PDF renderer understands nothing else. Allowed: one level-1 heading (#) for the name, level-2 headings (##) for sections, level-3 headings (###) for roles and degrees, \"- \" bullets, plain paragraphs, and whole-line **bold**.",
+  "Write the resume in markdown, because the PDF renderer understands nothing else. Allowed: one level-1 heading (#) for the name, level-2 headings (##) for sections, level-3 headings (###) for roles and degrees, \"- \" bullets and plain paragraphs.",
+  "Do not bold, italicise or otherwise mark individual words or keywords.",
+  "Spell every skill, tool and product name exactly as the base resume spells it, including its capital letters.",
   "No tables, images, links in markdown syntax, code blocks or HTML.",
   "Copy every heading line of the base resume exactly as written: the name line, every section heading, and every role, employer, date and degree line. Keep the contact line exactly as written. Do not add, merge, rename or drop headings.",
   "Only reword and reorder the bullets and the summary paragraph.",
@@ -106,6 +110,7 @@ const TRUTH_RULES = [
   "- Reword and reorder the candidate's real experience only.",
   "- Never add an employer, job title, date, degree, certification, number or skill that is not in the base resume.",
   "- Do not add any number, percentage, date or metric that is not in the base resume.",
+  "- Keep every number, percentage and metric of the base resume, written exactly as there. Never round a figure or replace it with a vaguer word such as \"dozens\", \"millions\", \"significantly\" or \"dramatically\".",
   "- A job keyword may be added only if it is in the supported keywords list; never add any other job keyword or skill.",
 ].join("\n");
 
@@ -178,6 +183,8 @@ export interface RewritePromptArgs {
   remove: string[];
   /** Structure problems from findStructureProblems / findThirdPersonCoverNote. */
   structure?: string[];
+  /** Base resume lines whose figures the draft dropped; they go back in. */
+  keep?: string[];
   score: number;
   minAts: number;
   jobTitle: string;
@@ -214,6 +221,11 @@ export function buildRewritePrompt(args: RewritePromptArgs): { system: string; u
   if (structure.some((p) => p.startsWith("cover note is in the third person"))) {
     fixes.push(`REWRITE the cover note in the first person ("I"), at most ${COVER_NOTE_WORDS} words, without the candidate's name.`);
   }
+  if (args.keep && args.keep.length) {
+    fixes.push(
+      `KEEP every figure of the base resume, written exactly as there. Put the numbers of these base resume lines back in their bullets:\n${args.keep.map((l) => `- ${l}`).join("\n")}`,
+    );
+  }
   if (args.add.length) {
     fixes.push(`ADD these keywords where the base resume's real experience supports them: ${args.add.join(", ")}`);
   }
@@ -228,6 +240,42 @@ export function buildRewritePrompt(args: RewritePromptArgs): { system: string; u
     `${LABEL_DRAFT}\n${draft}`,
   ].join("\n\n");
   return { system, user };
+}
+
+/**
+ * Remove bold inside a line ("built in **typescript**"), which AI drafts add
+ * to keywords. A line that is bold as a whole stays, and so does any bold text
+ * the base resume itself bolds.
+ */
+export function stripInlineEmphasis(md: string, baseResume: string): string {
+  const boldRe = /\*\*([^*\n]+)\*\*/g;
+  const baseBold = new Set<string>();
+  const base = asText(baseResume);
+  let m: RegExpExecArray | null;
+  while ((m = boldRe.exec(base)) !== null) baseBold.add(m[1].trim().toLowerCase());
+  boldRe.lastIndex = 0;
+  return asText(md)
+    .split("\n")
+    .map((line) =>
+      /^\s*(?:[-*]\s+)?\*\*[^*\n]+\*\*\s*$/.test(line)
+        ? line
+        : line.replace(boldRe, (all, inner: string) => (baseBold.has(inner.trim().toLowerCase()) ? all : inner)),
+    )
+    .join("\n");
+}
+
+/** Base resume lines (without bullet marks) that hold any of the dropped figures. */
+function linesWithFigures(base: string, figures: string[]): string[] {
+  const out: string[] = [];
+  for (const line of base.replace(/\r\n?/g, "\n").split("\n")) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    const hit = figures.some((f) => {
+      const escaped = f.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+      return new RegExp(`(^|[^0-9A-Za-z.,])${escaped}(?![0-9])`, "i").test(line);
+    });
+    if (hit) out.push(line.replace(/^\s*[-*•]\s+/, "").trim());
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +408,24 @@ interface Evaluation {
   unsupported: string[];
   structure: string[];
   addable: string[];
+  /** Figures of the base resume the draft left out. */
+  dropped: string[];
+  /** Truthful, structurally intact and above the minimum score. */
+  acceptable: boolean;
+  /** Acceptable and keeps every figure. */
   passes: boolean;
+}
+
+interface Candidate {
+  draft: Draft;
+  ev: Evaluation;
+}
+
+/** The acceptable draft that drops the fewest figures; a later one wins a tie. */
+function better(best: Candidate | null, draft: Draft | null, ev: Evaluation | null): Candidate | null {
+  if (!draft || !ev || !ev.acceptable) return best;
+  if (best && best.ev.dropped.length < ev.dropped.length) return best;
+  return { draft, ev };
 }
 
 function plural(n: number, word: string): string {
@@ -386,6 +451,11 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
   const jobTerms = ats.extractKeywords(jobText).map((k) => k.term);
   const supported = ats.splitSupported(jobTerms, baseResume).supported;
   const supportedSet = new Set(supported);
+  // Keywords are lower-cased internally; the AI sees them spelled as in the base resume.
+  const spelled = (terms: string[]) => terms.map((t) => ats.restoreKeywordCase(t, baseResume, [t]));
+  const tidy = (text: string) => ats.restoreKeywordCase(stripInlineEmphasis(text, baseResume), baseResume, supported);
+  // Figures past the prompt's resume cap were never shown to the AI.
+  const shownBase = capAtLine(baseResume, RESUME_CAP);
 
   const evaluate = (d: Draft): Evaluation => {
     const s = ats.scoreResume(d.resumeMd, jobText);
@@ -395,18 +465,15 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
       .concat(ats.findUnsupportedNumbers(text, baseResume));
     const structure = findStructureProblems(text, baseResume).concat(findThirdPersonCoverNote(d.coverNote, baseResume));
     const addable = s.missing.filter((t) => supportedSet.has(t));
-    return {
-      score: s.score,
-      unsupported,
-      structure,
-      addable,
-      passes: s.score >= minAts && unsupported.length === 0 && structure.length === 0,
-    };
+    const dropped = ats.findDroppedNumbers(d.resumeMd, shownBase);
+    const acceptable = s.score >= minAts && unsupported.length === 0 && structure.length === 0;
+    return { score: s.score, unsupported, structure, addable, dropped, acceptable, passes: acceptable && dropped.length === 0 };
   };
 
   const storedResume = asText(input.row.resume_md).trim();
   let draft: Draft | null = storedResume ? { resumeMd: storedResume, coverNote: asText(input.row.cover_note) } : null;
   let ev: Evaluation | null = draft ? evaluate(draft) : null;
+  let best: Candidate | null = better(null, draft, ev);
 
   const done = (status: "tailored" | "skipped", reason: string | null): TailorResult => ({
     status,
@@ -428,9 +495,10 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
             baseResume,
             draftResume: draft.resumeMd,
             draftCoverNote: draft.coverNote,
-            add: ev.addable,
+            add: spelled(ev.addable),
             remove: ev.unsupported,
             structure: ev.structure,
+            keep: linesWithFigures(shownBase, ev.dropped),
             score: ev.score,
             minAts,
             jobTitle: input.jobTitle,
@@ -439,7 +507,7 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
         : buildTailorPrompt({
             baseResume,
             requirements: ats.requirementsExcerpt(jobText, REQUIREMENTS_CAP),
-            supported,
+            supported: spelled(supported),
             jobTitle: input.jobTitle,
             company: input.company,
           });
@@ -455,8 +523,9 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
     const parsed = splitTailorOutput(reply ? reply.text : "");
     if (parsed.resumeMd.length >= MIN_RESUME_CHARS) {
       // An empty or unusable reply uses a try but keeps the previous draft.
-      draft = { resumeMd: parsed.resumeMd, coverNote: capWords(parsed.coverNote, COVER_NOTE_WORDS) };
+      draft = { resumeMd: tidy(parsed.resumeMd), coverNote: capWords(tidy(parsed.coverNote), COVER_NOTE_WORDS) };
       ev = evaluate(draft);
+      best = better(best, draft, ev);
     }
 
     if (deps.onProgress) {
@@ -471,6 +540,12 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
   }
 
   if (ev && ev.passes) return done("tailored", null);
+  // Out of tries: a truthful draft that lost some figures still beats skipping the job.
+  if (best) {
+    draft = best.draft;
+    ev = best.ev;
+    return done("tailored", null);
+  }
 
   if (!draft || !ev) {
     return done("skipped", `The AI did not return a usable resume after ${tries} ${tries === 1 ? "try" : "tries"}`);

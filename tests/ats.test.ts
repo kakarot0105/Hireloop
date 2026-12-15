@@ -14,6 +14,7 @@ import {
   findUnsupportedNumbers,
   requirementsExcerpt,
 } from '../lib/ats.ts'
+import { findDroppedNumbers, restoreKeywordCase, findUnsupportedNumbers as unsupportedNumbers } from '../lib/ats.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const fixture = (name: string) => readFileSync(path.join(here, 'fixtures', 'ats', name), 'utf8')
@@ -25,6 +26,7 @@ const resumeMarketing = fixture('resume-marketing.md')
 const resumeFrontend = fixture('resume-frontend.md')
 const tailoredFabricated = fixture('tailored-frontend-fabricated.md')
 const tailoredClean = fixture('tailored-frontend-clean.md')
+const tailoredVague = fixture('tailored-backend-vague.md')
 
 test('hasTerm respects token boundaries', () => {
   assert.equal(hasTerm('Senior JavaScript developer', 'java'), false)
@@ -319,4 +321,47 @@ test('requirementsExcerpt keeps requirement lines and respects maxChars', () => 
   const head = requirementsExcerpt(plain, 120)
   assert.ok(head.length <= 120 && head.length > 0)
   assert.ok(head.startsWith('We need a data analyst'))
+})
+
+test('findUnsupportedNumbers: vague counts need the same word, or a matching figure, in the base resume', () => {
+  assert.deepEqual(unsupportedNumbers('Migrated dozens of services to EKS', resumeBackend), ['number dozens'])
+  assert.deepEqual(unsupportedNumbers('Ran hundreds of services', resumeBackend), ['number hundreds'])
+  // "3 million card transactions" backs "millions".
+  assert.deepEqual(unsupportedNumbers('Matched millions of card transactions', resumeBackend), [])
+  assert.deepEqual(unsupportedNumbers('Served thousands of merchants', '- Served 4K merchants'), [])
+  assert.deepEqual(unsupportedNumbers('Served thousands of merchants', '- Served many merchants'), ['number thousands'])
+  assert.deepEqual(unsupportedNumbers(tailoredVague, resumeBackend), ['number dozens'])
+})
+
+test('findDroppedNumbers: figures of the base bullets that the tailored resume left out', () => {
+  assert.deepEqual(findDroppedNumbers(tailoredVague, resumeBackend), [
+    '3 million', '4', '900', '120', '12', '35%', 'halving', '22%', '40%', '85%',
+  ])
+  assert.deepEqual(findDroppedNumbers(resumeBackend, resumeBackend), [])
+  // The same value written another way counts as kept.
+  assert.deepEqual(
+    findDroppedNumbers('Cut load by 35 percent for 3M users and doubled throughput', '- Cut load by 35% for 3 million users, 2x throughput'),
+    [],
+  )
+  // Headings and the contact line are left to the structure check.
+  assert.deepEqual(findDroppedNumbers('# Name', '# Name\n\nname@example.com | +1 555 010 2233\n\n### Engineer, Acme (2019 - 2021)'), [])
+  // "p95", "EC2" and "S3" are names, not figures.
+  assert.deepEqual(findDroppedNumbers('Tuned latency', '- Tuned p95 latency on EC2 and S3'), [])
+})
+
+test('restoreKeywordCase: keywords get the base resume\'s capitals back', () => {
+  const terms = ['typescript', 'node.js', 'rest api', 'github actions', 'ci/cd', 'postgresql', 'aws', 'eks', 'observability', 'agile']
+  const text = 'Built **typescript** and node.js services, rest api design, github actions ci/cd, postgresql on aws eks, strong observability, agile teams'
+  assert.equal(
+    restoreKeywordCase(text, resumeBackend, terms),
+    'Built **TypeScript** and Node.js services, REST API design, GitHub Actions CI/CD, PostgreSQL on AWS EKS, strong observability, Agile teams',
+  )
+  // A capital that only starts a line, bullet or label proves nothing.
+  assert.equal(restoreKeywordCase('ran data pipelines', '- Data: Postgres', ['data']), 'ran data pipelines')
+  // Words the AI already wrote with capitals are left alone.
+  assert.equal(restoreKeywordCase('Typescript', resumeBackend, ['typescript']), 'Typescript')
+  // Case-sensitive names are never touched.
+  assert.equal(restoreKeywordCase('go to production', '- Wrote services in Go', ['go']), 'go to production')
+  // A term on its own gives the spelling shown to the AI.
+  assert.equal(restoreKeywordCase('github actions', resumeBackend, ['github actions']), 'GitHub Actions')
 })
