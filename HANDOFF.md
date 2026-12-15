@@ -96,3 +96,4 @@ FINISH:
 - `app/globals.css` sets `body { background-color: #11111b; }`, while auth pages (`app/login`, `app/register`, `app/forgot-password`, `app/reset-password`) still hardcode `bg-[#0f0f1a]` and older pages (`components/nav.tsx`, etc.) still use `bg-ctp-base` — those will be updated as each page step is completed.
 
 ## Relay log
+- 2026-12-15T05:28:35.086Z: agy -> claude (usage 97% reached the 95% threshold).
