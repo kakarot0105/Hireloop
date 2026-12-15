@@ -339,7 +339,12 @@ export function autopilotPaths(careerOpsPath: string, row: Pick<AppRow, 'id' | '
 }
 
 export function classifyAiError(e: unknown): AiErrorKind {
-  if (e instanceof QuotaExhaustedError) return e.reason === 'needs_keys' ? 'needs_keys' : 'quota'
+  if (e instanceof QuotaExhaustedError) {
+    if (e.reason === 'needs_keys') return 'needs_keys'
+    if (e.reason === 'busy') return 'busy'
+    if (e.reason === 'key_rejected') return 'key_rejected'
+    return 'quota'
+  }
   if (e instanceof AiUnavailableError) return 'unavailable'
   return 'other'
 }

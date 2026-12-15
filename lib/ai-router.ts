@@ -52,12 +52,16 @@ export interface Candidate {
 }
 
 export class QuotaExhaustedError extends Error {
-  reason: 'needs_keys' | 'all_exhausted'
-  constructor(reason: 'needs_keys' | 'all_exhausted', message?: string) {
+  reason: 'needs_keys' | 'all_exhausted' | 'busy' | 'key_rejected'
+  constructor(reason: 'needs_keys' | 'all_exhausted' | 'busy' | 'key_rejected', message?: string) {
     super(
       message ||
         (reason === 'needs_keys'
           ? 'No AI keys available: add a free API key to keep going.'
+          : reason === 'busy'
+          ? 'AI services are busy right now; your request stays queued.'
+          : reason === 'key_rejected'
+          ? 'Your AI key was rejected. Check it on the AI keys page.'
           : 'Every AI source is out of quota for now.')
     )
     this.name = 'QuotaExhaustedError'
@@ -330,8 +334,7 @@ export function classifyFailure(
     const retryAfterMs = parseRetryAfter(headers, text)
     if (DAILY_TEXT.test(text)) return { kind: 'daily_quota', retryAfterMs }
     if (MINUTE_TEXT.test(text)) return { kind: 'throttled', retryAfterMs }
-    const header = headers.get('retry-after')
-    if (header !== null && retryAfterMs !== null && retryAfterMs <= 120_000) {
+    if (retryAfterMs !== null && retryAfterMs <= 120_000) {
       return { kind: 'throttled', retryAfterMs }
     }
     // Nothing says it is short-lived: treat as used up for the day.
@@ -354,15 +357,17 @@ function parseIPv4(ip: string): number[] | null {
 }
 
 function privateV4(p: number[]): boolean {
-  const [a, b] = p
+  const [a, b, c] = p
   return (
     a === 0 ||
     a === 10 ||
     a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 IANA special
+    (a === 192 && b === 168) || // 192.168.0.0/16
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 benchmark
     a >= 224 // multicast, reserved, broadcast
   )
 }
@@ -419,6 +424,16 @@ export function isPrivateAddress(ip: string): boolean {
   if ((g[0] & 0xff00) === 0xff00) return true // multicast
   // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible)
   if (g.slice(0, 5).every((n) => n === 0) && (g[5] === 0xffff || g[5] === 0)) {
+    return privateV4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff])
+  }
+  // 2001:0000::/32 Teredo
+  if (g[0] === 0x2001 && g[1] === 0) return true
+  // 2002::/16 6to4 — embedded IPv4 in g[1] and g[2]
+  if (g[0] === 0x2002) {
+    return privateV4([g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff])
+  }
+  // 64:ff9b::/96 and 64:ff9b:1::/48 NAT64 — embedded IPv4 in g[6] and g[7]
+  if (g[0] === 0x0064 && g[1] === 0xff9b && (g[2] === 0 || g[2] === 1)) {
     return privateV4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff])
   }
   return false
@@ -499,6 +514,8 @@ export interface RouterDeps {
   cooldowns?: Map<string, number>
   /** Called with the hostname of user-supplied URLs before each call; reject to block it. */
   checkHost?: (hostname: string) => Promise<void>
+  /** Injectable sleep for testing; defaults to setTimeout-based delay. */
+  sleep?: (ms: number) => Promise<void>
 }
 
 /** YYYY-MM-DD in UTC. */
@@ -546,6 +563,10 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
   if (candidates.length === 0) throw new QuotaExhaustedError('all_exhausted')
 
   let quotaLike = 0
+  let userAuthFails = 0
+  let rateLimitOnly = 0
+  const throttledWaits: (number | null)[] = []
+  const retryQueue: { source: Source; model: string }[] = []
   const failures: string[] = []
 
   for (const { source, model } of candidates) {
@@ -554,6 +575,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
     if (until !== undefined) {
       if (until > now().getTime()) {
         quotaLike++
+        rateLimitOnly++
         failures.push(`${source.provider}: cooling down`)
         continue
       }
@@ -641,13 +663,86 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
           store.noteKeyResult(source.owner, source.provider, false, `Key rejected (HTTP ${status})`)
         )
       }
+      if (kind === 'auth' && source.owner !== SHARED) {
+        userAuthFails++
+      }
     } else if (kind === 'throttled') {
       quotaLike++
+      rateLimitOnly++
       cooldowns.set(key, now().getTime() + (retryAfterMs ?? DEFAULT_COOLDOWN_MS))
+      throttledWaits.push(retryAfterMs)
+      retryQueue.push({ source, model })
     }
   }
 
   const summary = failures.join('; ')
+
+  // All failures were auth rejections on user-owned keys → key_rejected
+  if (userAuthFails > 0 && userAuthFails === quotaLike) {
+    throw new QuotaExhaustedError('key_rejected', `AI key rejected (${summary}).`)
+  }
+
+  // All failures were per-minute rate limits (no daily quota, no auth failures)
+  if (rateLimitOnly > 0 && rateLimitOnly === quotaLike) {
+    if (retryQueue.length > 0) {
+      const shortWait = throttledWaits.reduce<number | null>((min, w) => {
+        if (w === null) return min
+        return min === null ? w : Math.min(min, w)
+      }, null)
+      if (shortWait !== null && shortWait <= 20_000) {
+        const sleepFn = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+        await sleepFn(shortWait)
+        for (const { source: s, model: m } of retryQueue) {
+          const body2 = {
+            model: m,
+            messages: [
+              { role: 'system', content: req.system },
+              { role: 'user', content: req.user },
+            ],
+            max_tokens: req.maxTokens,
+            temperature: 0.2,
+            ...(s.extraBody || {}),
+          }
+          let status2 = 0
+          let text2 = ''
+          try {
+            const res2 = await fetchImpl(chatUrl(s.baseUrl), {
+              method: 'POST',
+              headers: headersFor(s.apiKey),
+              body: JSON.stringify(body2),
+              redirect: 'error',
+              signal: AbortSignal.timeout(s.timeoutMs ?? timeoutMs),
+            })
+            status2 = res2.status
+            text2 = await res2.text()
+          } catch {
+            status2 = 0
+          }
+          if (status2 >= 200 && status2 < 300) {
+            let data2: ChatBody | null = null
+            try { data2 = JSON.parse(text2) as ChatBody } catch {}
+            const choice2 = data2?.choices?.[0]
+            const content2 = typeof choice2?.message?.content === 'string' ? choice2.message.content : ''
+            const reported2 = Number(data2?.usage?.total_tokens)
+            const tokens2 = Number.isFinite(reported2) && reported2 > 0
+              ? Math.round(reported2)
+              : Math.ceil((req.system.length + req.user.length + content2.length) / 4)
+            await quietly(store.recordUsage(s.owner, s.provider, day, 1, tokens2))
+            if (content2.trim()) {
+              if (s.owner !== SHARED && store.noteKeyResult) {
+                await quietly(store.noteKeyResult(s.owner, s.provider, true, null))
+              }
+              return { text: content2, tokens: tokens2, provider: s.provider, model: m, truncated: choice2?.finish_reason === 'length' }
+            }
+            continue
+          }
+          await quietly(store.recordUsage(s.owner, s.provider, day, 1, 0))
+        }
+      }
+    }
+    throw new QuotaExhaustedError('busy', `AI services are busy right now (${summary}).`)
+  }
+
   if (quotaLike > 0) throw new QuotaExhaustedError('all_exhausted', `Every AI source is out of quota for now (${summary}).`)
   throw new AiUnavailableError(`AI providers are unavailable right now (${summary}).`)
 }
