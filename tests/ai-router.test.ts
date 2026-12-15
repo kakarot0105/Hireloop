@@ -165,18 +165,24 @@ test('pickCandidates: skips exhausted and over-limit sources; matches usage on o
 
 const GROQ_ENV = { GROQ_API_KEY: 'server-groq-key' }
 
-function build(userKeys: UserKey[], tailoredCount: number, env: Record<string, string | undefined> = GROQ_ENV, geminiOptIn = false) {
-  return buildSources({ providers: PROVIDERS, userId: 'u1', userKeys, tailoredCount, geminiOptIn, env })
+function build(
+  userKeys: UserKey[],
+  tailoredCount: number,
+  env: Record<string, string | undefined> = GROQ_ENV,
+  geminiOptIn = false,
+  ownerPool: { ownerId: string; keys: UserKey[]; geminiOptIn: boolean } | null = null
+) {
+  return buildSources({ providers: PROVIDERS, userId: 'u1', userKeys, tailoredCount, geminiOptIn, env, ownerPool })
 }
 
 const ids = (s: Source[]) => s.map((x) => `${x.owner}:${x.provider}`)
 
-test('buildSources: no keys and 0 or 1 tailored = shared pool, keyless before server Groq', () => {
+test('buildSources: no keys and 0 or 1 tailored = shared pool, server Groq before keyless last', () => {
   for (const n of [0, 1]) {
     const s = build([], n)
-    assert.deepEqual(ids(s), [`${SHARED_OWNER}:llm7`, `${SHARED_OWNER}:groq`])
-    assert.equal(s[0].apiKey, null)
-    assert.equal(s[1].apiKey, 'server-groq-key')
+    assert.deepEqual(ids(s), [`${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
+    assert.equal(s[0].apiKey, 'server-groq-key')
+    assert.equal(s[1].apiKey, null)
   }
   assert.deepEqual(ids(build([], 0, {})), [`${SHARED_OWNER}:llm7`])
 })
@@ -210,7 +216,7 @@ test('buildSources: own keys = own keys only, in PROVIDERS order, never the shar
 test('buildSources: Gemini key used only with the opt-in', () => {
   const keys: UserKey[] = [{ provider: 'gemini', apiKey: 'g-key', baseUrl: null, model: null }]
   // Without opt-in the key is not usable, so the user is still on the shared pool.
-  assert.deepEqual(ids(build(keys, 0)), [`${SHARED_OWNER}:llm7`, `${SHARED_OWNER}:groq`])
+  assert.deepEqual(ids(build(keys, 0)), [`${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
   assert.deepEqual(build(keys, 2), [])
   assert.deepEqual(ids(build(keys, 2, GROQ_ENV, true)), ['u1:gemini'])
 })
@@ -225,8 +231,8 @@ test('buildSources: OmniRoute first and Ollama last when set', () => {
   const s = build([], 0, env)
   assert.deepEqual(ids(s), [
     `${SHARED_OWNER}:omniroute`,
-    `${SHARED_OWNER}:llm7`,
     `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
     `${SHARED_OWNER}:ollama`,
   ])
   assert.equal(s[0].baseUrl, 'http://omni.lan:20128/v1')
@@ -242,6 +248,51 @@ test('buildSources: OmniRoute first and Ollama last when set', () => {
   assert.equal(own[0].models.strong, 'm1')
   assert.equal(own[2].models.fast, 'qwen')
   assert.deepEqual(ids(build([], 2, env)), [`${SHARED_OWNER}:omniroute`, `${SHARED_OWNER}:ollama`])
+})
+
+test('buildSources: owner pool precedes server Groq and LLM7; respects owner Gemini opt-in', () => {
+  const ownerPool = {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'mistral', apiKey: 'owner-ms', baseUrl: null, model: null },
+      { provider: 'gemini', apiKey: 'owner-gem', baseUrl: null, model: null },
+      { provider: 'cerebras', apiKey: 'owner-cb', baseUrl: null, model: null },
+      { provider: 'groq', apiKey: 'owner-groq', baseUrl: null, model: null },
+    ],
+  }
+  // Even if tester opted into Gemini, owner's Gemini key stays gated on owner's opt-in.
+  const withoutOptIn = build([], 0, GROQ_ENV, true, ownerPool)
+  assert.deepEqual(ids(withoutOptIn), [
+    'owner-1:groq',
+    'owner-1:cerebras',
+    'owner-1:mistral',
+    `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
+  ])
+  assert.equal(withoutOptIn[0].apiKey, 'owner-groq')
+  assert.equal(withoutOptIn[0].shared, true)
+  assert.equal(withoutOptIn[3].apiKey, 'server-groq-key')
+  assert.equal(withoutOptIn[4].apiKey, null)
+
+  // With owner Gemini opt-in, owner's Gemini key joins in PROVIDERS order.
+  const withOptIn = build([], 0, GROQ_ENV, false, { ...ownerPool, geminiOptIn: true })
+  assert.deepEqual(ids(withOptIn), [
+    'owner-1:groq',
+    'owner-1:gemini',
+    'owner-1:cerebras',
+    'owner-1:mistral',
+    `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
+  ])
+
+  // User with own keys never touches owner pool, server Groq, or LLM7.
+  const own = build([{ provider: 'openrouter', apiKey: 'user-or', baseUrl: null, model: null }], 0, GROQ_ENV, false, {
+    ...ownerPool,
+    geminiOptIn: true,
+  })
+  assert.deepEqual(ids(own), ['u1:openrouter'])
+  assert.equal(own[0].shared, undefined)
 })
 
 test('buildSources: self-hosted sources get the longer local time limit, cloud ones the default', () => {
@@ -853,6 +904,25 @@ test('routeChatWith: shared source auth failure is all_exhausted not key_rejecte
     routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
     (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
   )
+})
+
+test('routeChatWith: shared owner key auth failure gives all_exhausted (not key_rejected) and hides provider name', async () => {
+  const sources = [src('cerebras', { strong: 'c-big', fast: null }, { owner: 'owner-1', shared: true })]
+  const { store, log } = memStore()
+  const { impl } = fakeFetch({ 'cerebras.example.com': { status: 401 } })
+  let caught: unknown
+  try {
+    await routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ)
+  } catch (e) {
+    caught = e
+  }
+  assert.ok(caught instanceof QuotaExhaustedError)
+  assert.equal(caught.reason, 'all_exhausted')
+  assert.equal(caught.message.includes('cerebras'), false)
+  assert.deepEqual(log.exhausted, ['owner-1:cerebras'])
+  assert.equal(log.notes.length, 1)
+  assert.equal(log.notes[0].owner, 'owner-1')
+  assert.equal(log.notes[0].ok, false)
 })
 
 test('routeChatWith: mixed auth and daily quota gives all_exhausted not key_rejected', async () => {

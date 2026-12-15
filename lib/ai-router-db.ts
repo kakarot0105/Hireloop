@@ -17,6 +17,7 @@ import {
   validateCustomBaseUrl,
   FREE_APPLICATIONS,
   type ChatResult,
+  type OwnerPool,
   type RouterStore,
   type Source,
   type Task,
@@ -139,13 +140,46 @@ async function loadUserKeys(userId: string): Promise<UserKey[]> {
   return keys
 }
 
+export function getOwnerEmail(envObj: Record<string, string | undefined> = env()): string | null {
+  const raw = envObj.HIRELOOP_OWNER_EMAIL?.trim().toLowerCase()
+  return raw || null
+}
+
+export function isOwnerEmail(
+  email: string | null | undefined,
+  envObj: Record<string, string | undefined> = env()
+): boolean {
+  const owner = getOwnerEmail(envObj)
+  if (!owner || !email) return false
+  return email.trim().toLowerCase() === owner
+}
+
+/** Loads the owner's saved keys and Gemini opt-in when HIRELOOP_OWNER_EMAIL matches a user. */
+export async function loadOwnerPool(alreadyLoaded?: {
+  userId: string
+  userKeys: UserKey[]
+  geminiOptIn: boolean
+}): Promise<OwnerPool | null> {
+  const ownerEmail = getOwnerEmail()
+  if (!ownerEmail) return null
+  const { rows } = await getPool().query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [ownerEmail])
+  const ownerId = rows[0]?.id as string | undefined
+  if (!ownerId) return null
+  if (alreadyLoaded && alreadyLoaded.userId === ownerId) {
+    return { ownerId, keys: alreadyLoaded.userKeys, geminiOptIn: alreadyLoaded.geminiOptIn }
+  }
+  const [keys, optIn] = await Promise.all([loadUserKeys(ownerId), geminiOptIn(ownerId)])
+  return { ownerId, keys, geminiOptIn: optIn }
+}
+
 async function loadInputs(userId: string) {
   const [userKeys, tailoredCount, optIn] = await Promise.all([
     loadUserKeys(userId),
     countTailored(userId),
     geminiOptIn(userId),
   ])
-  return { userKeys, tailoredCount, geminiOptIn: optIn }
+  const ownerPool = await loadOwnerPool({ userId, userKeys, geminiOptIn: optIn })
+  return { userKeys, tailoredCount, geminiOptIn: optIn, ownerPool }
 }
 
 export async function loadSources(userId: string): Promise<Source[]> {
@@ -290,7 +324,7 @@ export interface RouterState {
 
 export async function getRouterState(userId: string): Promise<RouterState> {
   const inputs = await loadInputs(userId)
-  // Own keys only: a tailored count at the free limit and no env sources.
+  // Own keys only: a tailored count at the free limit and no env or owner sources.
   const own = buildSources({
     providers: PROVIDERS,
     userId,

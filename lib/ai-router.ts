@@ -35,6 +35,8 @@ export interface Source {
   userSupplied: boolean
   /** Per-request time limit for this source; defaults to the router's (60 s). Self-hosted models get longer. */
   timeoutMs?: number
+  /** True when this source belongs to the shared pool (owner keys lent to testers, server key, keyless). */
+  shared?: boolean
 }
 
 export interface UsageRow {
@@ -120,6 +122,12 @@ export interface UserKey {
   apiKey: string
   baseUrl: string | null
   model: string | null
+}
+
+export interface OwnerPool {
+  ownerId: string
+  keys: UserKey[]
+  geminiOptIn: boolean
 }
 
 export const FREE_APPLICATIONS = 2
@@ -214,6 +222,7 @@ function sharedSource(p: ProviderInfo, apiKey: string | null): Source {
     dailyTokens: p.dailyTokens,
     extraBody: p.extraBody ? { ...p.extraBody } : undefined,
     userSupplied: false,
+    shared: true,
   }
 }
 
@@ -226,8 +235,8 @@ function withV1(url: string): string {
  * The source list for one user, in the order they are tried:
  * OmniRoute (when OMNIROUTE_URL is set), then either the user's own keys or,
  * while they have none and fewer than FREE_APPLICATIONS tailored applications,
- * the shared pool (keyless providers, then the server GROQ_API_KEY), then
- * Ollama (when OLLAMA_URL is set).
+ * the shared pool (owner's saved keys, then the server GROQ_API_KEY, then
+ * keyless providers last), then Ollama (when OLLAMA_URL is set).
  */
 export function buildSources(input: {
   providers: ProviderInfo[]
@@ -236,8 +245,9 @@ export function buildSources(input: {
   tailoredCount: number
   geminiOptIn: boolean
   env: Record<string, string | undefined>
+  ownerPool?: OwnerPool | null
 }): Source[] {
-  const { userId, userKeys, tailoredCount, geminiOptIn, env } = input
+  const { userId, userKeys, tailoredCount, geminiOptIn, env, ownerPool } = input
   const providers = applyEnvOverrides(input.providers, env)
   const out: Source[] = []
 
@@ -254,6 +264,7 @@ export function buildSources(input: {
       dailyTokens: 0,
       userSupplied: false,
       timeoutMs: localTimeoutMs(env),
+      shared: true,
     })
   }
 
@@ -269,12 +280,21 @@ export function buildSources(input: {
   if (own.length > 0) {
     out.push(...own)
   } else if (tailoredCount < FREE_APPLICATIONS) {
-    if (env.AUTOPILOT_SHARED_KEYLESS?.trim() !== '0') {
-      for (const p of providers) if (p.keyless && p.baseUrl) out.push(sharedSource(p, null))
+    if (ownerPool) {
+      for (const p of providers) {
+        if (p.optIn && !ownerPool.geminiOptIn) continue
+        const key = ownerPool.keys.find((k) => k.provider === p.id)
+        if (!key) continue
+        const s = sourceForKey(p, ownerPool.ownerId, key)
+        if (s) out.push({ ...s, shared: true })
+      }
     }
     const groqKey = env.GROQ_API_KEY?.trim()
     const groq = providers.find((p) => p.id === 'groq')
     if (groqKey && groq) out.push(sharedSource(groq, groqKey))
+    if (env.AUTOPILOT_SHARED_KEYLESS?.trim() !== '0') {
+      for (const p of providers) if (p.keyless && p.baseUrl) out.push(sharedSource(p, null))
+    }
   }
 
   const ollama = env.OLLAMA_URL?.trim()
@@ -290,6 +310,7 @@ export function buildSources(input: {
       dailyTokens: 0,
       userSupplied: false,
       timeoutMs: localTimeoutMs(env),
+      shared: true,
     })
   }
   return out
@@ -569,6 +590,9 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
   const retryQueue: { source: Source; model: string }[] = []
   const failures: string[] = []
 
+  const isShared = (s: Source) => s.shared ?? s.owner === SHARED
+  const labelForError = (s: Source) => (s.shared && s.owner !== SHARED ? 'shared' : s.provider)
+
   for (const { source, model } of candidates) {
     const key = `${source.owner}:${source.provider}`
     const until = cooldowns.get(key)
@@ -576,7 +600,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
       if (until > now().getTime()) {
         quotaLike++
         rateLimitOnly++
-        failures.push(`${source.provider}: cooling down`)
+        failures.push(`${labelForError(source)}: cooling down`)
         continue
       }
       cooldowns.delete(key)
@@ -586,7 +610,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
       try {
         await deps.checkHost(new URL(source.baseUrl).hostname.replace(/^\[|\]$/g, ''))
       } catch {
-        failures.push(`${source.provider}: host blocked`)
+        failures.push(`${labelForError(source)}: host blocked`)
         continue
       }
     }
@@ -647,14 +671,14 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
           truncated: choice?.finish_reason === 'length',
         }
       }
-      failures.push(`${source.provider}: empty reply`)
+      failures.push(`${labelForError(source)}: empty reply`)
       continue
     }
 
     // Failed request: still counts as one request.
     await quietly(store.recordUsage(source.owner, source.provider, day, 1, 0))
     const { kind, retryAfterMs } = classifyFailure(status, resHeaders, text)
-    failures.push(`${source.provider}: ${kind}${status ? ` ${status}` : ''}`)
+    failures.push(`${labelForError(source)}: ${kind}${status ? ` ${status}` : ''}`)
     if (kind === 'daily_quota' || kind === 'auth') {
       quotaLike++
       await quietly(store.markExhausted(source.owner, source.provider, day))
@@ -663,7 +687,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
           store.noteKeyResult(source.owner, source.provider, false, `Key rejected (HTTP ${status})`)
         )
       }
-      if (kind === 'auth' && source.owner !== SHARED) {
+      if (kind === 'auth' && !isShared(source)) {
         userAuthFails++
       }
     } else if (kind === 'throttled') {
