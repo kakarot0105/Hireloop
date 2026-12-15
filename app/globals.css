@@ -70,6 +70,21 @@ body {
   animation-delay: 245ms;
 }
 
+/* One-shot stroke draw (the finish check mark). Set pathLength="1" on the path. */
+@keyframes flight-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-draw {
+  stroke-dasharray: 1;
+  animation: flight-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+}
+
 /* Breathing status light for an active run */
 @keyframes status-breathe {
   0%,

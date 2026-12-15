@@ -118,7 +118,7 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}
 export function Input({ className = "", ...props }: InputProps) {
   return (
     <input
-      className={`w-full min-h-[44px] bg-ctp-crust border border-ctp-overlay0/80 rounded-lg px-3.5 py-2.5 text-sm text-ctp-text placeholder-ctp-overlay1 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve ${className}`}
+      className={`w-full min-h-[44px] bg-ctp-crust border border-ctp-overlay0/80 rounded-lg px-3.5 py-2.5 text-sm text-ctp-text placeholder-ctp-overlay1 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 focus:border-ctp-mauve aria-[invalid=true]:border-ctp-red ${className}`}
       {...props}
     />
   );
@@ -758,7 +758,10 @@ interface StepperProps {
   className?: string;
 }
 
-/** Accessible step indicator supporting both horizontal bar and vertical desktop rail. */
+/**
+ * Accessible step indicator: a vertical rail (nodes joined by a hairline) or a
+ * horizontal segmented bar. `currentStep` may be steps.length + 1 to show every step done.
+ */
 export function Stepper({
   steps,
   currentStep,
@@ -766,59 +769,64 @@ export function Stepper({
   onSelectStep,
   className = "",
 }: StepperProps) {
+  const shown = Math.min(Math.max(currentStep, 1), steps.length);
+  const check = (
+    <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m3.5 8.5 3 3 6-6.5" />
+    </svg>
+  );
+
   if (orientation === "vertical") {
     return (
       <nav aria-label="Setup progress" className={className}>
-        <ol className="space-y-1">
+        <ol>
           {steps.map((s, i) => {
             const n = i + 1;
             const state = n < currentStep ? "done" : n === currentStep ? "current" : "todo";
             const clickable = !!onSelectStep && n <= currentStep;
             return (
-              <li key={s.id} aria-current={state === "current" ? "step" : undefined}>
+              <li key={s.id} className="relative" aria-current={state === "current" ? "step" : undefined}>
+                {i < steps.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute left-5 top-[38px] -bottom-[6px] w-px -translate-x-1/2 transition-colors duration-200 ${
+                      state === "done" ? "bg-ctp-green/50" : "bg-ctp-surface1"
+                    }`}
+                  />
+                )}
                 <button
                   type="button"
                   disabled={!clickable}
                   onClick={() => clickable && onSelectStep(n)}
-                  className={`w-full flex items-start gap-3 rounded-xl px-3.5 py-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve disabled:cursor-default ${
-                    state === "current"
-                      ? "bg-ctp-mantle border border-ctp-mauve/50 shadow-[inset_0_1px_0_0_rgba(205,214,244,0.05)]"
-                      : state === "done"
-                        ? "hover:bg-ctp-mantle/70 border border-transparent"
-                        : "opacity-75 border border-transparent"
+                  className={`group w-full flex items-start gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve disabled:cursor-default ${
+                    state === "done" ? "hover:bg-ctp-mantle" : ""
                   }`}
                 >
                   <span
-                    className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-semibold ${
+                    className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-semibold tabular-nums transition-colors duration-200 ${
                       state === "current"
-                        ? "border-ctp-mauve bg-ctp-mauve text-ctp-crust"
+                        ? "border-ctp-mauve bg-ctp-mauve text-ctp-crust ring-4 ring-ctp-mauve/15"
                         : state === "done"
-                          ? "border-ctp-green/60 bg-ctp-green/15 text-ctp-green"
+                          ? "border-ctp-green/60 bg-ctp-crust text-ctp-green"
                           : "border-ctp-surface2 bg-ctp-crust text-ctp-subtext0"
                     }`}
                   >
-                    {state === "done" ? (
-                      <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m3.5 8.5 3 3 6-6.5" />
-                      </svg>
-                    ) : (
-                      n
-                    )}
+                    {state === "done" ? check : n}
                   </span>
-                  <span className="min-w-0">
+                  <span className="min-w-0 pt-0.5">
                     <span
-                      className={`block text-sm font-medium ${
+                      className={`block text-sm leading-5 ${
                         state === "current"
-                          ? "text-ctp-text"
+                          ? "font-semibold text-ctp-text"
                           : state === "done"
-                            ? "text-ctp-subtext1"
-                            : "text-ctp-subtext0"
+                            ? "font-medium text-ctp-subtext1 group-hover:text-ctp-text"
+                            : "font-medium text-ctp-subtext0"
                       }`}
                     >
                       {s.label}
                     </span>
                     {s.description && (
-                      <span className="block text-xs text-ctp-subtext0 mt-0.5">
+                      <span className="block text-xs text-ctp-overlay2 mt-0.5">
                         {s.description}
                       </span>
                     )}
@@ -835,19 +843,14 @@ export function Stepper({
   return (
     <nav aria-label="Setup progress" className={className}>
       <div
-        className="h-1.5 bg-ctp-surface0 rounded-full overflow-hidden"
+        className="sr-only"
         role="progressbar"
         aria-valuemin={1}
         aria-valuemax={steps.length}
-        aria-valuenow={currentStep}
-        aria-label={`Step ${currentStep} of ${steps.length}`}
-      >
-        <div
-          className="h-full bg-ctp-mauve rounded-full transition-all duration-300"
-          style={{ width: `${(currentStep / steps.length) * 100}%` }}
-        />
-      </div>
-      <ol className="mt-3 grid grid-cols-4 gap-2 text-xs">
+        aria-valuenow={shown}
+        aria-label={`Step ${shown} of ${steps.length}`}
+      />
+      <ol className="grid gap-2" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
         {steps.map((s, i) => {
           const n = i + 1;
           const state = n < currentStep ? "done" : n === currentStep ? "current" : "todo";
@@ -858,24 +861,45 @@ export function Stepper({
                 type="button"
                 disabled={!clickable}
                 onClick={() => clickable && onSelectStep(n)}
-                className={`text-left w-full rounded py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve disabled:cursor-default ${
-                  state === "current"
-                    ? "text-ctp-text font-semibold"
-                    : state === "done"
-                      ? "text-ctp-mauve hover:underline"
-                      : "text-ctp-subtext0"
-                }`}
+                aria-label={`${n}. ${s.label}`}
+                className="group block w-full min-h-[44px] rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve focus-visible:ring-offset-4 focus-visible:ring-offset-ctp-crust disabled:cursor-default"
               >
-                <span className="block font-mono text-[11px]">{n}.</span>
-                <span className="hidden sm:block truncate">{s.label}</span>
+                <span
+                  aria-hidden="true"
+                  className={`block h-1 rounded-full transition-colors duration-200 ${
+                    state === "current" ? "bg-ctp-mauve" : state === "done" ? "bg-ctp-green/60" : "bg-ctp-surface1"
+                  }`}
+                />
+                <span className="mt-2.5 flex items-center gap-2">
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      state === "current" ? "text-ctp-mauve" : state === "done" ? "text-ctp-green" : "text-ctp-subtext0"
+                    }`}
+                  >
+                    {String(n).padStart(2, "0")}
+                  </span>
+                  <span
+                    className={`hidden sm:block truncate text-sm ${
+                      state === "current"
+                        ? "font-semibold text-ctp-text"
+                        : state === "done"
+                          ? "font-medium text-ctp-subtext1 group-hover:text-ctp-text"
+                          : "font-medium text-ctp-subtext0"
+                    }`}
+                  >
+                    {s.label}
+                  </span>
+                </span>
               </button>
             </li>
           );
         })}
       </ol>
-      <p className="sm:hidden mt-1 text-sm font-medium text-ctp-text">
-        {steps[currentStep - 1]?.label}
-      </p>
+      {currentStep <= steps.length && (
+        <p className="sm:hidden mt-1 text-sm font-semibold text-ctp-text">
+          {steps[shown - 1]?.label}
+        </p>
+      )}
     </nav>
   );
 }

@@ -167,7 +167,7 @@ function ProviderCard({
               <Checkbox id={`optin-${p.id}`} checked={geminiOptIn} onChange={handleOptIn}>
                 I accept that Google may read my resume text to improve its products.
               </Checkbox>
-              {blockedByOptIn && <p className="text-xs text-ctp-subtext0 mt-2 pl-7">Saving is off until you tick this.</p>}
+              {blockedByOptIn && <p className="text-xs text-ctp-subtext0 mt-2 pl-8">Saving is off until you tick this.</p>}
             </div>
           )}
 
