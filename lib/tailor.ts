@@ -71,6 +71,8 @@ export interface TailorResult {
   tokens_used: number;
   aiCalls: number;
   unsupported: string[];
+  /** Structure problems of the last draft (changed headings, template text, third-person cover note). */
+  structure: string[];
 }
 
 export const MAX_REWRITES = 2;
@@ -89,11 +91,14 @@ export const LABEL_BASE = "BASE RESUME:";
 export const LABEL_DRAFT = "CURRENT DRAFT:";
 
 const FORMAT_RULES = [
-  "Write the resume in markdown using only these elements, because the PDF renderer understands nothing else:",
-  '"# Name" once at the top, "## Section" headings, "### Role or sub-heading", "- " bullets, plain paragraphs, and whole-line **bold**.',
+  "Write the resume in markdown, because the PDF renderer understands nothing else. Allowed: one level-1 heading (#) for the name, level-2 headings (##) for sections, level-3 headings (###) for roles and degrees, \"- \" bullets, plain paragraphs, and whole-line **bold**.",
   "No tables, images, links in markdown syntax, code blocks or HTML.",
-  "Use the sections Summary, Experience, Skills and Education (Education only if the base resume has it), and keep the contact line with the email.",
-  `Output the resume markdown, then a line containing exactly ${COVER_NOTE_MARKER}, then a cover note of at most ${COVER_NOTE_WORDS} words. Output nothing else.`,
+  "Copy every heading line of the base resume exactly as written: the name line, every section heading, and every role, employer, date and degree line. Keep the contact line exactly as written. Do not add, merge, rename or drop headings.",
+  "Only reword and reorder the bullets and the summary paragraph.",
+  "Never write placeholder or template text such as bracketed fill-ins.",
+  `Output the resume markdown, then a line containing exactly ${COVER_NOTE_MARKER}, then a cover note of at most ${COVER_NOTE_WORDS} words.`,
+  "Write the cover note in the first person, as the candidate (\"I built...\", \"I would like...\"). Never refer to the candidate by name or as he, she or they.",
+  "Output nothing else.",
 ].join("\n");
 
 const TRUTH_RULES = [
@@ -171,6 +176,8 @@ export interface RewritePromptArgs {
   draftCoverNote: string;
   add: string[];
   remove: string[];
+  /** Structure problems from findStructureProblems / findThirdPersonCoverNote. */
+  structure?: string[];
   score: number;
   minAts: number;
   jobTitle: string;
@@ -189,6 +196,24 @@ export function buildRewritePrompt(args: RewritePromptArgs): { system: string; u
       `REMOVE these claims everywhere (resume and cover note); the base resume does not support them: ${args.remove.join(", ")}`,
     );
   }
+  const structure = args.structure ?? [];
+  const restore = structure
+    .map((p) => p.match(/^(missing heading|missing section|name changed:|contact line changed:) "(.*)"$/))
+    .filter((m): m is RegExpMatchArray => m !== null);
+  if (restore.length) {
+    const lines = restore.map((m) => {
+      const prefix = m[1] === "missing heading" ? "### " : m[1] === "missing section" ? "## " : m[1] === "name changed:" ? "# " : "";
+      return `${prefix}${m[2]}`;
+    });
+    fixes.push(`RESTORE these lines from the base resume, word for word, in their original place:\n${lines.join("\n")}`);
+  }
+  const placeholders = structure.filter((p) => /^(placeholder text|repeated heading)/.test(p));
+  if (placeholders.length) {
+    fixes.push(`REPLACE template text with the real lines from the base resume: ${placeholders.join("; ")}`);
+  }
+  if (structure.some((p) => p.startsWith("cover note is in the third person"))) {
+    fixes.push(`REWRITE the cover note in the first person ("I"), at most ${COVER_NOTE_WORDS} words, without the candidate's name.`);
+  }
   if (args.add.length) {
     fixes.push(`ADD these keywords where the base resume's real experience supports them: ${args.add.join(", ")}`);
   }
@@ -205,6 +230,126 @@ export function buildRewritePrompt(args: RewritePromptArgs): { system: string; u
   return { system, user };
 }
 
+// ---------------------------------------------------------------------------
+// Structure gate: the draft may only reword bullets and the summary.
+// ---------------------------------------------------------------------------
+
+/** Compare form of a line: no heading marks, bullets or emphasis, one space, same dashes, any case. */
+function normLine(line: string): string {
+  return asText(line)
+    .replace(/^\s*#{1,6}\s*/, "")
+    .replace(/^\s*[-*•]\s+/, "")
+    .replace(/\*\*|__|[*_`]/g, "")
+    .replace(/[‐‑‒–—―]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function headingLines(md: string, level: number): string[] {
+  const re = new RegExp(`^\\s*#{${level}}\\s+(\\S.*)$`);
+  const out: string[] = [];
+  for (const line of asText(md).replace(/\r\n?/g, "\n").split("\n")) {
+    const m = line.match(re);
+    if (m) out.push(m[1].trim());
+  }
+  return out;
+}
+
+const CONTACT_RE = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}|\+?\d[\d\s().\-]{7,}\d/;
+
+function contactLine(md: string): string | null {
+  for (const line of asText(md).replace(/\r\n?/g, "\n").split("\n").slice(0, 12)) {
+    if (/^\s*#/.test(line) || !line.trim()) continue;
+    if (CONTACT_RE.test(line)) return line.trim();
+  }
+  return null;
+}
+
+const PLACEHOLDER_RES: Array<{ re: RegExp; label: string }> = [
+  { re: /role or sub-?heading/i, label: "Role or sub-heading" },
+  { re: /^\s*#{1,6}\s*(section|name|role|heading|sub-?heading|title)\s*$/im, label: "template heading" },
+  { re: /lorem ipsum/i, label: "Lorem ipsum" },
+  { re: /\bTBD\b|\bTBC\b/, label: "TBD" },
+  { re: /(^|[^A-Za-z])X{2,}(?![A-Za-z])/, label: "XX" },
+  { re: /\[[^\]\n]{1,60}\](?!\()/, label: "[bracket placeholder]" },
+  { re: /<[^>\n]{1,60}>/, label: "<angle-bracket placeholder>" },
+];
+
+/**
+ * Structure problems in a tailored resume compared with the base resume:
+ * missing role/degree headings (### lines), missing sections (## lines), a
+ * changed name or contact line, placeholder text, and repeated headings.
+ * Bullets and the summary may be reworded freely. Returns plain labels such as
+ * `missing heading "Senior Software Engineer, Ledgerly (2021 - present)"`.
+ */
+export function findStructureProblems(tailoredMd: string, baseResume: string): string[] {
+  const tailored = asText(tailoredMd);
+  const base = asText(baseResume);
+  const out: string[] = [];
+  const push = (p: string) => {
+    if (out.indexOf(p) === -1) out.push(p);
+  };
+  const tailoredLines = new Set(tailored.split("\n").map(normLine).filter(Boolean));
+
+  const baseName = headingLines(base, 1)[0];
+  if (baseName && normLine(headingLines(tailored, 1)[0] ?? "") !== normLine(baseName)) {
+    push(`name changed: "${baseName}"`);
+  }
+  const contact = contactLine(base);
+  if (contact && !tailoredLines.has(normLine(contact))) push(`contact line changed: "${contact}"`);
+
+  for (const section of headingLines(base, 2)) {
+    if (!headingLines(tailored, 2).some((h) => normLine(h) === normLine(section))) push(`missing section "${section}"`);
+  }
+
+  const baseRoles = headingLines(base, 3);
+  const count = (list: string[], h: string) => list.filter((x) => normLine(x) === normLine(h)).length;
+  for (const role of baseRoles) {
+    if (!tailoredLines.has(normLine(role))) push(`missing heading "${role}"`);
+  }
+  const tailoredRoles = headingLines(tailored, 3);
+  for (const role of tailoredRoles) {
+    if (count(tailoredRoles, role) > Math.max(1, count(baseRoles, role))) push(`repeated heading "${role}"`);
+  }
+
+  for (const p of PLACEHOLDER_RES) {
+    const m = tailored.match(p.re);
+    // Text the base resume itself contains is not a placeholder.
+    if (m && !p.re.test(base)) push(`placeholder text "${m[0].trim()}"`);
+  }
+  return out;
+}
+
+/**
+ * A cover note that talks about the candidate in the third person ("Priya
+ * Raman is...", "Her experience..."). Kept narrow: "they" is not checked, so a
+ * note about the company ("they have a great team") is never flagged.
+ */
+export function findThirdPersonCoverNote(coverNote: string, baseResume: string): string[] {
+  const note = asText(coverNote);
+  if (!note.trim()) return [];
+  const name = (headingLines(asText(baseResume), 1)[0] ?? "").replace(/[*_`]/g, "").trim();
+  const parts = name.split(/\s+/).filter((w) => /^[A-Za-z][A-Za-z'’\-]+$/.test(w) && w.length >= 2);
+  const verbs = "is|was|has|had|brings|will|would|can|could|offers|led|built|worked|enjoys|loves|wants|believes|thrives";
+  const out: string[] = [];
+  // Name parts hold only letters, apostrophes and hyphens, so they are safe in a pattern.
+  const names = parts.length > 1 ? [parts.join("\\s+")].concat(parts) : parts;
+  for (const n of names) {
+    const re = new RegExp(`\\b${n}(?:['’]s\\b|\\s+(?:${verbs})\\b)`, "i");
+    const m = note.match(re);
+    if (m) {
+      out.push(`cover note is in the third person ("${m[0]}")`);
+      return out;
+    }
+  }
+  const pronoun = note.match(
+    new RegExp(`\\b(?:she|he)\\s+(?:${verbs})\\b|\\b(?:her|his)\\s+(?:experience|background|skills|work|career|resume|expertise|passion|ability|time)\\b`, "i"),
+  );
+  if (pronoun) out.push(`cover note is in the third person ("${pronoun[0]}")`);
+  return out;
+}
+
 interface Draft {
   resumeMd: string;
   coverNote: string;
@@ -213,6 +358,7 @@ interface Draft {
 interface Evaluation {
   score: number;
   unsupported: string[];
+  structure: string[];
   addable: string[];
   passes: boolean;
 }
@@ -247,8 +393,15 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
     const unsupported = ats
       .findUnsupportedClaims(text, baseResume, jobText, { jobTitle: input.jobTitle, company: input.company })
       .concat(ats.findUnsupportedNumbers(text, baseResume));
+    const structure = findStructureProblems(text, baseResume).concat(findThirdPersonCoverNote(d.coverNote, baseResume));
     const addable = s.missing.filter((t) => supportedSet.has(t));
-    return { score: s.score, unsupported, addable, passes: s.score >= minAts && unsupported.length === 0 };
+    return {
+      score: s.score,
+      unsupported,
+      structure,
+      addable,
+      passes: s.score >= minAts && unsupported.length === 0 && structure.length === 0,
+    };
   };
 
   const storedResume = asText(input.row.resume_md).trim();
@@ -265,6 +418,7 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
     tokens_used: tokens,
     aiCalls,
     unsupported: ev ? ev.unsupported : [],
+    structure: ev ? ev.structure : [],
   });
 
   while (!(ev && ev.passes) && tries < maxTries) {
@@ -276,6 +430,7 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
             draftCoverNote: draft.coverNote,
             add: ev.addable,
             remove: ev.unsupported,
+            structure: ev.structure,
             score: ev.score,
             minAts,
             jobTitle: input.jobTitle,
@@ -326,6 +481,12 @@ export async function tailorForJob(deps: TailorDeps, input: TailorInput): Promis
   const badNumbers = ev.unsupported.filter((u) => u.startsWith("number ")).map((u) => u.slice(7));
   if (badSkills.length) reasons.push(`Could not remove unsupported skills: ${badSkills.join(", ")}`);
   if (badNumbers.length) reasons.push(`Could not remove numbers not in your resume: ${badNumbers.join(", ")}`);
+  const brokenStructure = ev.structure.filter((p) => !p.startsWith("cover note"));
+  if (brokenStructure.length) {
+    const shown = brokenStructure.slice(0, 3).join("; ");
+    reasons.push(`The AI changed your resume's headings or left template text: ${shown}${brokenStructure.length > 3 ? "; ..." : ""}`);
+  }
+  if (ev.structure.some((p) => p.startsWith("cover note"))) reasons.push("The cover note was not written in the first person");
   if (ev.score < minAts) {
     reasons.push(`ATS score ${ev.score} is below your minimum of ${minAts} after ${plural(rewrites, "rewrite")}`);
   }

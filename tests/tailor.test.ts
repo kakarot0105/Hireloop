@@ -9,6 +9,9 @@ import {
   tailorForJob,
   splitTailorOutput,
   buildTailorPrompt,
+  buildRewritePrompt,
+  findStructureProblems,
+  findThirdPersonCoverNote,
   MAX_REWRITES,
   COVER_NOTE_MARKER,
   RESUME_CAP,
@@ -296,4 +299,136 @@ test('prompt caps: resume part <= 6,000 chars, requirements <= 2,500', async () 
   assert.match(p.system, /Never add an employer, job title, date, degree, certification, number or skill/)
   assert.match(p.system, new RegExp(COVER_NOTE_MARKER))
   assert.match(p.system, /Do not add any number, percentage, date or metric that is not in the base resume/)
+})
+
+// ---------------------------------------------------------------------------
+// Structure gate: headings, name, contact line, placeholders, cover note voice
+// ---------------------------------------------------------------------------
+
+const placeholderDraft = fixture('tailored-backend-placeholder.md')
+const backendNote = 'I build payment services in TypeScript and Node.js, and I would like to bring that to your reconciliation team.'
+const backendClean = `${resumeBackend.trim()}\n${COVER_NOTE_MARKER}\n${backendNote}`
+const backendInput = (row = emptyRow(), minAts = 80) => ({
+  baseResume: resumeBackend,
+  jobText: jobBackend,
+  jobTitle: 'Senior Backend Engineer',
+  company: 'Northwind Labs',
+  minAts,
+  row,
+})
+
+test('findStructureProblems: the clean drafts have none', () => {
+  assert.deepEqual(findStructureProblems(splitTailorOutput(clean).resumeMd, resumeFrontend), [])
+  assert.deepEqual(findStructureProblems(splitTailorOutput(fabricated).resumeMd, resumeFrontend), [])
+  assert.deepEqual(findStructureProblems(resumeBackend, resumeBackend), [])
+  // Reworded and reordered bullets are fine; emphasis, spacing and dash style are ignored.
+  const reworded = resumeBackend
+    .replace('- Mentored three junior engineers and ran weekly code review sessions', '- Ran weekly code review sessions and mentored three junior engineers')
+    .replace('### Senior Software Engineer, Ledgerly (2021 - present)', '### **Senior Software Engineer,  Ledgerly (2021 – present)**')
+  assert.deepEqual(findStructureProblems(reworded, resumeBackend), [])
+})
+
+test('findStructureProblems: placeholders, missing headings, name and contact changes', () => {
+  const draft = splitTailorOutput(placeholderDraft).resumeMd
+  const problems = findStructureProblems(draft, resumeBackend)
+  assert.ok(problems.includes('missing heading "Senior Software Engineer, Ledgerly (2021 - present)"'), problems.join(' | '))
+  assert.ok(problems.includes('missing heading "Software Engineer, Cartwheel Commerce (2018 - 2021)"'))
+  assert.ok(problems.includes('missing heading "B.S. Computer Science, University of Texas at Austin (2018)"'))
+  assert.ok(problems.some((p) => /^placeholder text "Role or sub-heading"/i.test(p)))
+  assert.ok(problems.includes('repeated heading "Role or sub-heading"'))
+
+  const noEducation = resumeBackend.replace(/## Education[\s\S]*$/, '')
+  assert.ok(findStructureProblems(noEducation, resumeBackend).includes('missing section "Education"'))
+  assert.ok(findStructureProblems(resumeBackend.replace('# Priya Raman', '# Priya R.'), resumeBackend).includes('name changed: "Priya Raman"'))
+  assert.ok(findStructureProblems(resumeBackend.replace('Austin, TX', 'Remote'), resumeBackend).some((p) => p.startsWith('contact line changed')))
+  for (const text of ['[Company]', '[Your Name]', '<Company Name>', 'Lorem ipsum dolor', 'Started in TBD', 'Grew revenue XX%']) {
+    const withPlaceholder = resumeBackend.replace('- Wrote unit tests with Jest', `- ${text} wrote unit tests with Jest`)
+    assert.ok(findStructureProblems(withPlaceholder, resumeBackend).some((p) => p.startsWith('placeholder text')), text)
+  }
+  assert.ok(findStructureProblems('# Priya Raman\n## Section\n- x', '# Priya Raman').some((p) => p.startsWith('placeholder text')))
+  // A base resume with no ### lines: only the section and placeholder parts apply.
+  const flat = '# Al Ng\nal@example.com\n## Experience\n- Built things at Acme from 2019 to 2021\n## Skills\n- SQL'
+  assert.deepEqual(findStructureProblems(flat.replace('Built things', 'Shipped things'), flat), [])
+  assert.ok(findStructureProblems(flat.replace('## Skills', '## Tools'), flat).includes('missing section "Skills"'))
+})
+
+test('findThirdPersonCoverNote flags the candidate in the third person only', () => {
+  assert.equal(findThirdPersonCoverNote('Priya Raman is a backend engineer. Her work is strong.', resumeBackend).length, 1)
+  assert.equal(findThirdPersonCoverNote("Priya's experience fits.", resumeBackend).length, 1)
+  assert.equal(findThirdPersonCoverNote('She has built payment services for years.', resumeBackend).length, 1)
+  assert.equal(findThirdPersonCoverNote('I built payment services. Her experience matters? No: my experience.', resumeBackend).length, 1)
+  // First person, the company as "they", and a sign-off with the name are fine.
+  assert.deepEqual(findThirdPersonCoverNote(backendNote, resumeBackend), [])
+  assert.deepEqual(findThirdPersonCoverNote('I admire Northwind Labs; they have a great team and they are growing fast.', resumeBackend), [])
+  assert.deepEqual(findThirdPersonCoverNote('I would love to talk.\n\nPriya Raman', resumeBackend), [])
+  assert.deepEqual(findThirdPersonCoverNote('', resumeBackend), [])
+})
+
+test('the tailor prompt has no copyable placeholder wording and asks for first person', () => {
+  const p = buildTailorPrompt({ baseResume: resumeBackend, requirements: 'y', supported: [], jobTitle: 'T', company: 'C' })
+  assert.doesNotMatch(p.system, /Role or sub-heading/i)
+  assert.doesNotMatch(p.system, /"#+ (Name|Section)"/)
+  assert.match(p.system, /Copy every heading line of the base resume exactly as written/)
+  assert.match(p.system, /contact line exactly as written/)
+  assert.match(p.system, /first person/)
+})
+
+test('placeholder headings are rejected and end skipped after the tries', async () => {
+  const fake = fakeChat([placeholderDraft, placeholderDraft, placeholderDraft])
+  const { deps: d, progress } = deps(fake.chat)
+  const r = await tailorForJob(d, backendInput())
+  assert.equal(fake.calls.length, 1 + MAX_REWRITES)
+  assert.equal(r.status, 'skipped')
+  assert.equal(r.resume_md, null)
+  assert.equal(r.cover_note, null)
+  assert.match(r.reason ?? '', /changed your resume's headings or left template text/)
+  assert.match(r.reason ?? '', /cover note was not written in the first person/)
+  assert.ok(r.structure.length > 0)
+  // The rewrite lists the exact heading lines to restore and the cover note fix.
+  assert.match(fake.calls[1].user, /RESTORE[^]*### Senior Software Engineer, Ledgerly \(2021 - present\)/)
+  assert.match(fake.calls[1].user, /### B\.S\. Computer Science, University of Texas at Austin \(2018\)/)
+  assert.match(fake.calls[1].user, /REWRITE the cover note in the first person/)
+  assert.equal(progress.length, 3)
+})
+
+test('a draft missing one role heading gets a rewrite that restores it', async () => {
+  const missing = backendClean.replace('### Software Engineer, Cartwheel Commerce (2018 - 2021)\n', '')
+  assert.notEqual(missing, backendClean)
+  const fake = fakeChat([missing, backendClean])
+  const { deps: d } = deps(fake.chat)
+  const r = await tailorForJob(d, backendInput())
+  assert.equal(r.status, 'tailored')
+  assert.equal(fake.calls.length, 2)
+  assert.deepEqual(fake.calls.map((c) => c.task), ['tailor', 'rewrite'])
+  assert.match(fake.calls[1].user, /RESTORE[^\n]*\n### Software Engineer, Cartwheel Commerce \(2018 - 2021\)/)
+  assert.ok(r.resume_md?.includes('### Software Engineer, Cartwheel Commerce (2018 - 2021)'))
+  assert.deepEqual(r.structure, [])
+})
+
+test('a third-person cover note is rewritten in the first person', async () => {
+  const thirdPerson = `${resumeBackend.trim()}\n${COVER_NOTE_MARKER}\nPriya Raman is a backend engineer who builds payment services. She has the TypeScript and Node.js depth this role needs.`
+  const fake = fakeChat([thirdPerson, backendClean])
+  const r = await tailorForJob(deps(fake.chat).deps, backendInput())
+  assert.equal(r.status, 'tailored')
+  assert.equal(fake.calls.length, 2)
+  assert.match(fake.calls[1].user, /REWRITE the cover note in the first person/)
+  assert.equal(r.cover_note, backendNote)
+})
+
+test('buildRewritePrompt restores headings verbatim', () => {
+  const p = buildRewritePrompt({
+    baseResume: resumeBackend,
+    draftResume: 'x',
+    draftCoverNote: '',
+    add: [],
+    remove: [],
+    structure: ['missing heading "Software Engineer, Cartwheel Commerce (2018 - 2021)"', 'missing section "Education"'],
+    score: 90,
+    minAts: 80,
+    jobTitle: 'T',
+    company: 'C',
+  })
+  assert.match(p.user, /word for word/)
+  assert.match(p.user, /### Software Engineer, Cartwheel Commerce \(2018 - 2021\)/)
+  assert.match(p.user, /## Education/)
 })
