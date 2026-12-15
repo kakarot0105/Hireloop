@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, Card, Label } from "@/components/ui";
 import { GROQ_MODEL_CHOICES } from "@/lib/groq-model";
+import { DeleteAccountSection } from "./delete-account-section";
 
 const AI_PROVIDERS = [
   { value: "groq", label: "Groq (Free tier available)" },
@@ -173,8 +174,8 @@ export function SettingsPageClient() {
         )}
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-1 mb-6 border-b border-ctp-surface1">
+      {/* Tabs: wrap onto a second line on narrow screens instead of overflowing. */}
+      <div className="flex flex-wrap gap-x-1 mb-6 border-b border-ctp-surface1">
         {[
           { key: "ai", label: "AI Provider", icon: "🤖" },
           { key: "scraping", label: "Job Scraping", icon: "🔍" },
@@ -183,13 +184,15 @@ export function SettingsPageClient() {
           <button
             key={t.key}
             onClick={() => setActiveTab(t.key as typeof activeTab)}
-            className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors -mb-px border-b-2 flex items-center gap-2 ${
+            type="button"
+            aria-pressed={activeTab === t.key}
+            className={`px-3 sm:px-4 py-2 text-sm font-medium rounded-t-lg transition-colors -mb-px border-b-2 flex items-center gap-2 whitespace-nowrap ${
               activeTab === t.key
                 ? "border-ctp-mauve text-ctp-mauve"
                 : "border-transparent text-ctp-subtext0 hover:text-ctp-text"
             }`}
           >
-            <span>{t.icon}</span>
+            <span aria-hidden="true" className="hidden sm:inline">{t.icon}</span>
             {t.label}
           </button>
         ))}
@@ -452,6 +455,8 @@ export function SettingsPageClient() {
           </li>
         </ul>
       </Card>
+
+      <DeleteAccountSection />
     </div>
   );
 }

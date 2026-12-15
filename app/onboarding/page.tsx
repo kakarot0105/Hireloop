@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button, Card, Input, Label, Textarea } from "@/components/ui";
 import { Checkbox, Notice, Select, Spinner, Switch } from "@/components/autopilot-ui";
 import { extractContacts, splitFullName } from "@/lib/resume-contacts";
+import { LIMITS, answerErrors, sanitizeAnswers } from "@/lib/autopilot-validate";
 
 type YesNo = "" | "yes" | "no";
 
@@ -37,6 +38,13 @@ const EMPTY: Answers = {
 };
 
 const STEPS = ["Resume", "Jobs you want", "Your answers", "Consent and limits"];
+
+/** Whole number from min to max, as typed (no silent clamping). */
+function inRange(text: string, min: number, max: number): boolean {
+  if (!/^\d+$/.test(text.trim())) return false;
+  const n = Number(text);
+  return n >= min && n <= max;
+}
 
 // Wording follows the usual US application forms so saved answers match their options.
 const DEMOGRAPHICS: { key: "gender" | "race" | "veteran" | "disability"; label: string; options: string[] }[] = [
@@ -70,6 +78,9 @@ export default function OnboardingPage() {
   const [step, setStep] = useState(1);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Focus moves to the new step's heading only after the user changes step.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const moveFocus = useRef(false);
 
   // Step 1
   const [resume, setResume] = useState("");
@@ -86,15 +97,17 @@ export default function OnboardingPage() {
 
   // Step 3
   const [answers, setAnswers] = useState<Answers>(EMPTY);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [accountName, setAccountName] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
 
   // Step 4
   const [hadConsent, setHadConsent] = useState(false);
   const [consent, setConsent] = useState(false);
-  const [cap, setCap] = useState(20);
-  const [minAts, setMinAts] = useState(80);
-  const [minMatch, setMinMatch] = useState(60);
+  // Kept as typed so an out-of-range number shows the allowed range instead of being clamped.
+  const [cap, setCap] = useState("20");
+  const [minAts, setMinAts] = useState("80");
+  const [minMatch, setMinMatch] = useState("60");
   const [blocklist, setBlocklist] = useState("");
   const [dryRun, setDryRun] = useState(true);
 
@@ -118,9 +131,9 @@ export default function OnboardingPage() {
         setAccountEmail(s.account.email || "");
         setHadConsent(!!s.settings.consentAt);
         setConsent(!!s.settings.consentAt);
-        setCap(s.settings.dailyCap);
-        setMinAts(s.settings.minAts);
-        setMinMatch(s.settings.minMatch);
+        setCap(String(s.settings.dailyCap));
+        setMinAts(String(s.settings.minAts));
+        setMinMatch(String(s.settings.minMatch));
         setBlocklist((s.settings.blocklist || []).join("\n"));
         setDryRun(s.dryRun);
         const stepParam = Number(new URLSearchParams(window.location.search).get("step"));
@@ -133,8 +146,42 @@ export default function OnboardingPage() {
       .finally(() => setLoading(false));
   }, [router]);
 
+  // Keep ?step=N in the address so a reload returns here; focus the new heading after a step change.
+  useEffect(() => {
+    if (loading) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("step") !== String(step)) {
+      url.searchParams.set("step", String(step));
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    if (moveFocus.current) {
+      moveFocus.current = false;
+      headingRef.current?.focus();
+    }
+  }, [step, loading]);
+
+  function goTo(n: number) {
+    moveFocus.current = true;
+    setStep(n);
+  }
+
   function set<K extends keyof Answers>(key: K, value: Answers[K]) {
     setAnswers((a) => ({ ...a, [key]: value }));
+    setFieldErrors((f) => {
+      if (!(key in f)) return f;
+      const rest = { ...f };
+      delete rest[key];
+      return rest;
+    });
+  }
+
+  /** Same format checks as the server, shown on the fields. Returns the first bad input's id, or null. */
+  function checkAnswers(): string | null {
+    const errs = answerErrors(sanitizeAnswers(answers));
+    setFieldErrors(Object.fromEntries(errs.map((e) => [e.field, e.message])));
+    if (!errs.length) return null;
+    setError(errs.length === 1 ? errs[0].message : "Some answers need fixing. See the fields marked in red.");
+    return `a-${errs[0].field}`;
   }
 
   // Fills empty answers from the resume text and the account name; never overwrites.
@@ -163,7 +210,7 @@ export default function OnboardingPage() {
       const res = await fetch("/api/profile", { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setUploadMsg(data.error || "Upload failed. Try a PDF, DOCX or TXT file.");
+        setUploadMsg(data.error || "Upload failed. Try a PDF, DOCX, TXT or MD file.");
         return;
       }
       const fresh = await fetch("/api/profile").then((r) => r.json());
@@ -182,12 +229,26 @@ export default function OnboardingPage() {
     if (step === 1 && !resume.trim()) return setError("Add your resume to continue.");
     if (step === 2 && !role.trim()) return setError("Enter the role you want.");
     if (step === 2) prefill();
-    setStep((s) => Math.min(4, s + 1));
+    if (step === 3) {
+      const bad = checkAnswers();
+      if (bad) return document.getElementById(bad)?.focus();
+    }
+    goTo(Math.min(4, step + 1));
     window.scrollTo({ top: 0 });
   }
 
+  const capOk = inRange(cap, LIMITS.capMin, LIMITS.capMax);
+  const minAtsOk = inRange(minAts, 0, 100);
+  const minMatchOk = inRange(minMatch, 0, 100);
+
   async function finish() {
     setError("");
+    if (checkAnswers()) return goTo(3);
+    if (!capOk || !minAtsOk || !minMatchOk) {
+      setError("Check the limits: each number must be in the range shown under it.");
+      document.getElementById(!capOk ? "cap" : !minAtsOk ? "min-ats" : "min-match")?.focus();
+      return;
+    }
     setSaving(true);
     const payload: Record<string, unknown> = {
       targetRole: role,
@@ -198,9 +259,9 @@ export default function OnboardingPage() {
         ...answers,
         fullName: `${answers.firstName} ${answers.lastName}`.trim(),
       },
-      dailyCap: cap,
-      minAts,
-      minMatch,
+      dailyCap: Number(cap),
+      minAts: Number(minAts),
+      minMatch: Number(minMatch),
       blocklist,
       onboarded: true,
     };
@@ -259,7 +320,7 @@ export default function OnboardingPage() {
                 <button
                   type="button"
                   disabled={n > step}
-                  onClick={() => setStep(n)}
+                  onClick={() => goTo(n)}
                   className={`text-left w-full rounded focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 disabled:cursor-default ${
                     state === "current" ? "text-ctp-text font-medium" : state === "done" ? "text-ctp-mauve hover:underline" : "text-ctp-overlay0"
                   }`}
@@ -276,7 +337,9 @@ export default function OnboardingPage() {
 
       {step === 1 && (
         <Card>
-          <h2 className="text-lg font-semibold">Your resume</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+            Your resume
+          </h2>
           <p className="text-sm text-ctp-subtext0 mt-1 mb-4">
             Hireloop rewords and reorders it for each job. It never adds skills you do not have.
           </p>
@@ -300,7 +363,7 @@ export default function OnboardingPage() {
             <span className="font-medium text-ctp-text">
               {uploading ? "Reading your file..." : "Drop your resume here, or pick a file"}
             </span>
-            <span className="text-xs text-ctp-subtext0">PDF, DOCX or TXT</span>
+            <span className="text-xs text-ctp-subtext0">PDF, DOCX, TXT or MD</span>
             <input
               id="resume-file"
               ref={fileRef}
@@ -335,7 +398,9 @@ export default function OnboardingPage() {
       {step === 2 && (
         <Card className="space-y-5">
           <div>
-            <h2 className="text-lg font-semibold">Jobs you want</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+              Jobs you want
+            </h2>
             <p className="text-sm text-ctp-subtext0 mt-1">Hireloop only applies to jobs that match these.</p>
           </div>
           <div>
@@ -364,7 +429,9 @@ export default function OnboardingPage() {
       {step === 3 && (
         <Card className="space-y-6">
           <div>
-            <h2 className="text-lg font-semibold">Your answers</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+              Your answers
+            </h2>
             <p className="text-sm text-ctp-subtext0 mt-1">
               Used to fill application forms. We filled in what we found in your resume; check it.
             </p>
@@ -385,7 +452,20 @@ export default function OnboardingPage() {
             ).map(([key, label, type]) => (
               <div key={key}>
                 <Label htmlFor={`a-${key}`}>{label}</Label>
-                <Input id={`a-${key}`} type={type} value={answers[key]} onChange={(e) => set(key, e.target.value)} maxLength={300} />
+                <Input
+                  id={`a-${key}`}
+                  type={type}
+                  value={answers[key]}
+                  onChange={(e) => set(key, e.target.value)}
+                  maxLength={300}
+                  aria-invalid={fieldErrors[key] ? true : undefined}
+                  aria-describedby={fieldErrors[key] ? `a-${key}-error` : undefined}
+                />
+                {fieldErrors[key] && (
+                  <p id={`a-${key}-error`} className="text-xs text-ctp-red mt-1">
+                    {fieldErrors[key]}
+                  </p>
+                )}
               </div>
             ))}
           </fieldset>
@@ -456,7 +536,9 @@ export default function OnboardingPage() {
       {step === 4 && (
         <div className="space-y-5">
           <Card>
-            <h2 className="text-lg font-semibold">What Hireloop does for you</h2>
+            <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+              What Hireloop does for you
+            </h2>
             <ul className="mt-3 space-y-2 text-sm text-ctp-subtext0 list-disc pl-5">
               <li>Reads open jobs on company career pages (Greenhouse, Lever and Ashby) and picks ones that match you.</li>
               <li>Tailors your resume for each job and checks it scores well with applicant tracking systems.</li>
@@ -481,21 +563,32 @@ export default function OnboardingPage() {
           <Card className="space-y-5">
             <h2 className="text-lg font-semibold">Limits</h2>
             <div className="grid sm:grid-cols-3 gap-4">
-              <div>
-                <Label htmlFor="cap">Applications a day</Label>
-                <Input id="cap" type="number" min={1} max={50} value={cap} onChange={(e) => setCap(Number(e.target.value))} />
-                <p className="text-xs text-ctp-overlay0 mt-1">1 to 50</p>
-              </div>
-              <div>
-                <Label htmlFor="min-ats">Lowest ATS score</Label>
-                <Input id="min-ats" type="number" min={0} max={100} value={minAts} onChange={(e) => setMinAts(Number(e.target.value))} />
-                <p className="text-xs text-ctp-overlay0 mt-1">0 to 100</p>
-              </div>
-              <div>
-                <Label htmlFor="min-match">Lowest match score</Label>
-                <Input id="min-match" type="number" min={0} max={100} value={minMatch} onChange={(e) => setMinMatch(Number(e.target.value))} />
-                <p className="text-xs text-ctp-overlay0 mt-1">0 to 100</p>
-              </div>
+              {(
+                [
+                  ["cap", "Applications a day", cap, setCap, capOk, LIMITS.capMin, LIMITS.capMax],
+                  ["min-ats", "Lowest ATS score", minAts, setMinAts, minAtsOk, 0, 100],
+                  ["min-match", "Lowest match score", minMatch, setMinMatch, minMatchOk, 0, 100],
+                ] as const
+              ).map(([id, label, value, setValue, ok, min, max]) => (
+                <div key={id}>
+                  <Label htmlFor={id}>{label}</Label>
+                  <Input
+                    id={id}
+                    type="number"
+                    inputMode="numeric"
+                    min={min}
+                    max={max}
+                    step={1}
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                    aria-invalid={ok ? undefined : true}
+                    aria-describedby={`${id}-range`}
+                  />
+                  <p id={`${id}-range`} className={`text-xs mt-1 ${ok ? "text-ctp-overlay0" : "text-ctp-red"}`}>
+                    {ok ? `${min} to ${max}` : `Enter a whole number from ${min} to ${max}.`}
+                  </p>
+                </div>
+              ))}
             </div>
             <div>
               <Label htmlFor="blocklist">Never apply to these companies</Label>
@@ -514,6 +607,13 @@ export default function OnboardingPage() {
                 Without this, your settings are saved and Run Hireloop stays off.
               </p>
             )}
+            <p className="text-sm text-ctp-subtext0 mt-3 pl-7">
+              What Hireloop stores, who receives it and how to delete it:{" "}
+              <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-ctp-mauve hover:underline">
+                privacy page<span className="sr-only"> (opens in a new tab)</span>
+              </Link>
+              .
+            </p>
           </Card>
         </div>
       )}
@@ -525,7 +625,7 @@ export default function OnboardingPage() {
       )}
 
       <div className="mt-6 flex items-center justify-between gap-3">
-        <Button variant="ghost" onClick={() => setStep((s) => Math.max(1, s - 1))} disabled={step === 1 || saving}>
+        <Button variant="ghost" onClick={() => goTo(Math.max(1, step - 1))} disabled={step === 1 || saving}>
           Back
         </Button>
         {step < 4 ? (

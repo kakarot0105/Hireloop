@@ -166,6 +166,10 @@ export default function LandingPage() {
             <Link href="/login" className={`rounded text-ctp-text underline underline-offset-4 hover:text-ctp-mauve ${focus}`}>
               Sign in
             </Link>
+            <span aria-hidden="true"> · </span>
+            <Link href="/privacy" className={`rounded text-ctp-text underline underline-offset-4 hover:text-ctp-mauve ${focus}`}>
+              Privacy
+            </Link>
           </p>
         </div>
       </footer>

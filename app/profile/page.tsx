@@ -196,7 +196,7 @@ export default function ProfilePage() {
                 ) : (
                   <>
                     <span>📎</span>
-                    Upload PDF / DOCX / TXT
+                    Upload PDF / DOCX / TXT / MD
                   </>
                 )}
               </label>
@@ -223,6 +223,9 @@ export default function ProfilePage() {
 
           {/* Paste Resume */}
           <div>
+            <Label htmlFor="resume" className="sr-only">
+              Resume text
+            </Label>
             <textarea
               id="resume"
               rows={12}
