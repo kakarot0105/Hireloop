@@ -72,3 +72,4 @@ STEPS
 - Step 2 touchpoints already located: `lib/autopilot.ts` (settings & discovery/selection), `lib/autopilot-validate.ts`, `lib/autopilot-server.ts`, `migrations/` (latest is `009_shared_daily_limits.sql`), `app/onboarding/page.tsx`, `app/autopilot/page.tsx`, `components/autopilot-ui.tsx`.
 
 ## Relay log
+- 2026-12-15T07:20:04.770Z: agy -> claude (usage 99% reached the 95% threshold).
