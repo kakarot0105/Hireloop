@@ -21,6 +21,7 @@ export const USER_TABLES: ReadonlyArray<readonly [table: string, column: string]
   ['ai_usage_daily', 'owner'],
   ['applications', 'user_id'],
   ['scraped_jobs', 'user_id'],
+  ['scraped_jobs_removed_duplicates', 'user_id'],
   ['scheduled_searches', 'user_id'],
   ['job_schedules', 'user_id'],
   ['notifications', 'user_id'],

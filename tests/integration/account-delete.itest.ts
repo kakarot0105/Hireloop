@@ -41,6 +41,7 @@ async function seed(userId: string) {
   await q(`INSERT INTO profiles (user_id, resume_text) VALUES ($1, 'Resume text')`)
   await q(`INSERT INTO applications (user_id, company) VALUES ($1, 'Acme')`)
   await q(`INSERT INTO scraped_jobs (user_id, title, url) VALUES ($1, 'Engineer', 'https://example.test/job')`)
+  await q(`INSERT INTO scraped_jobs_removed_duplicates (user_id, job_id, kept_job_id, job) VALUES ($1, 'a', 'b', '{}')`)
   await q(`INSERT INTO scheduled_searches (user_id, role, frequency) VALUES ($1, 'Engineer', 'daily')`)
   await q(`INSERT INTO job_schedules (user_id, role, frequency) VALUES ($1, 'Engineer', 'daily')`)
   await q(`INSERT INTO notifications (user_id, message) VALUES ($1, 'Hello')`)
