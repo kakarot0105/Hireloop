@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
+import { UUID_RE } from "@/lib/api-input";
 
 // POST /api/scraped-jobs/[id]/applied - Mark job as applied
 export async function POST(
@@ -14,13 +15,19 @@ export async function POST(
   }
 
   const { id } = await params;
+  if (!UUID_RE.test(id)) {
+    return NextResponse.json({ error: "Job not found" }, { status: 404 });
+  }
   const pool = getPool();
 
-  await pool.query(
+  const result = await pool.query(
     `UPDATE scraped_jobs SET status = 'applied', applied_at = now(), updated_at = now()
      WHERE id = $1 AND user_id = $2`,
     [id, session.user.id]
   );
+  if (!result.rowCount) {
+    return NextResponse.json({ error: "Job not found" }, { status: 404 });
+  }
 
   return NextResponse.json({ success: true });
 }

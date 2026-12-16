@@ -7,14 +7,19 @@ import assert from 'node:assert/strict'
 import { PROVIDERS, SHARED_OWNER } from '../lib/ai-providers.ts'
 import {
   AiUnavailableError,
-  FREE_APPLICATIONS,
+  DEFAULT_SHARED_APPS_PER_DAY,
+  DEFAULT_SHARED_DAILY_CAP,
   QuotaExhaustedError,
   applyEnvOverrides,
   buildSources,
+  checkSharedLimit,
   classifyFailure,
   isPrivateAddress,
   pickCandidates,
   routeChatWith,
+  sharedAppsPerDay,
+  sharedDailyCap,
+  sharedLimitMessage,
   testKeyWith,
   utcDay,
   validateCustomBaseUrl,
@@ -165,31 +170,71 @@ test('pickCandidates: skips exhausted and over-limit sources; matches usage on o
 
 const GROQ_ENV = { GROQ_API_KEY: 'server-groq-key' }
 
-function build(userKeys: UserKey[], tailoredCount: number, env: Record<string, string | undefined> = GROQ_ENV, geminiOptIn = false) {
-  return buildSources({ providers: PROVIDERS, userId: 'u1', userKeys, tailoredCount, geminiOptIn, env })
+function build(
+  userKeys: UserKey[],
+  userSharedToday: number,
+  env: Record<string, string | undefined> = GROQ_ENV,
+  geminiOptIn = false,
+  ownerPool: { ownerId: string; keys: UserKey[]; geminiOptIn: boolean } | null = null,
+  siteSharedToday = 0
+) {
+  return buildSources({
+    providers: PROVIDERS,
+    userId: 'u1',
+    userKeys,
+    userSharedToday,
+    siteSharedToday,
+    geminiOptIn,
+    env,
+    ownerPool,
+  })
 }
 
 const ids = (s: Source[]) => s.map((x) => `${x.owner}:${x.provider}`)
 
-test('buildSources: no keys and 0 or 1 tailored = shared pool, keyless before server Groq', () => {
-  for (const n of [0, 1]) {
+test('buildSources: no keys and under daily shared limit = shared pool, server Groq before keyless last', () => {
+  assert.equal(DEFAULT_SHARED_APPS_PER_DAY, 5)
+  assert.equal(DEFAULT_SHARED_DAILY_CAP, 150)
+  for (const n of [0, 1, 4]) {
     const s = build([], n)
-    assert.deepEqual(ids(s), [`${SHARED_OWNER}:llm7`, `${SHARED_OWNER}:groq`])
-    assert.equal(s[0].apiKey, null)
-    assert.equal(s[1].apiKey, 'server-groq-key')
+    assert.deepEqual(ids(s), [`${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
+    assert.equal(s[0].apiKey, 'server-groq-key')
+    assert.equal(s[1].apiKey, null)
   }
   assert.deepEqual(ids(build([], 0, {})), [`${SHARED_OWNER}:llm7`])
 })
 
-test('buildSources: no keys and 2 tailored = nothing, routeChatWith says needs_keys', async () => {
-  assert.equal(FREE_APPLICATIONS, 2)
-  const s = build([], 2)
-  assert.deepEqual(s, [])
+test('buildSources: no keys at daily allowance or site cap = nothing, routeChatWith reports limit & reset', async () => {
+  assert.equal(sharedAppsPerDay({}), 5)
+  assert.equal(sharedDailyCap({}), 150)
+  const sUser = build([], 5)
+  assert.deepEqual(sUser, [])
+  const userLimit = checkSharedLimit({ userSharedToday: 5, siteSharedToday: 0, env: GROQ_ENV })
+  assert.ok(userLimit)
+  assert.equal(userLimit.reason, 'user_daily_limit')
+  assert.match(userLimit.message, /00:00 UTC/)
+  assert.match(userLimit.message, /free AI key/i)
+
   const { store } = memStore()
   const { impl, calls } = fakeFetch({})
   await assert.rejects(
-    routeChatWith({ sources: s, store, fetchImpl: impl, now: fixedNow }, REQ),
-    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'needs_keys'
+    routeChatWith({ sources: sUser, store, fetchImpl: impl, now: fixedNow, sharedLimit: userLimit }, REQ),
+    (e: unknown) =>
+      e instanceof QuotaExhaustedError &&
+      e.reason === 'user_daily_limit' &&
+      /00:00 UTC/.test(e.message) &&
+      /free AI key/i.test(e.message)
+  )
+
+  const sSite = build([], 0, GROQ_ENV, false, null, 150)
+  assert.deepEqual(sSite, [])
+  const siteLimit = checkSharedLimit({ userSharedToday: 0, siteSharedToday: 150, env: GROQ_ENV })
+  assert.ok(siteLimit)
+  assert.equal(siteLimit.reason, 'site_daily_cap')
+  assert.match(siteLimit.message, /00:00 UTC/)
+  await assert.rejects(
+    routeChatWith({ sources: sSite, store, fetchImpl: impl, now: fixedNow, sharedLimit: siteLimit }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'site_daily_cap' && /00:00 UTC/.test(e.message)
   )
   assert.equal(calls.length, 0)
 })
@@ -199,8 +244,8 @@ test('buildSources: own keys = own keys only, in PROVIDERS order, never the shar
     { provider: 'openrouter', apiKey: 'or-key', baseUrl: null, model: null },
     { provider: 'groq', apiKey: 'my-groq', baseUrl: null, model: null },
   ]
-  for (const n of [0, 1, 5]) {
-    const s = build(keys, n)
+  for (const n of [0, 1, 5, 10]) {
+    const s = build(keys, n, GROQ_ENV, false, null, 200)
     assert.deepEqual(ids(s), ['u1:groq', 'u1:openrouter'])
     assert.equal(s[0].apiKey, 'my-groq')
     assert.deepEqual(s[0].extraBody, { reasoning_effort: 'low' })
@@ -210,9 +255,9 @@ test('buildSources: own keys = own keys only, in PROVIDERS order, never the shar
 test('buildSources: Gemini key used only with the opt-in', () => {
   const keys: UserKey[] = [{ provider: 'gemini', apiKey: 'g-key', baseUrl: null, model: null }]
   // Without opt-in the key is not usable, so the user is still on the shared pool.
-  assert.deepEqual(ids(build(keys, 0)), [`${SHARED_OWNER}:llm7`, `${SHARED_OWNER}:groq`])
-  assert.deepEqual(build(keys, 2), [])
-  assert.deepEqual(ids(build(keys, 2, GROQ_ENV, true)), ['u1:gemini'])
+  assert.deepEqual(ids(build(keys, 0)), [`${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
+  assert.deepEqual(build(keys, 5), [])
+  assert.deepEqual(ids(build(keys, 5, GROQ_ENV, true)), ['u1:gemini'])
 })
 
 test('buildSources: OmniRoute first and Ollama last when set', () => {
@@ -225,8 +270,8 @@ test('buildSources: OmniRoute first and Ollama last when set', () => {
   const s = build([], 0, env)
   assert.deepEqual(ids(s), [
     `${SHARED_OWNER}:omniroute`,
-    `${SHARED_OWNER}:llm7`,
     `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
     `${SHARED_OWNER}:ollama`,
   ])
   assert.equal(s[0].baseUrl, 'http://omni.lan:20128/v1')
@@ -236,12 +281,158 @@ test('buildSources: OmniRoute first and Ollama last when set', () => {
   assert.equal(s[3].apiKey, null)
   assert.deepEqual(s[3].models, { strong: 'llama3.3', fast: 'llama3.3' })
 
-  // They bracket own keys too, and stay after the free applications.
+  // They bracket own keys too, and stay after the shared daily allowance.
   const own = build([{ provider: 'groq', apiKey: 'k', baseUrl: null, model: null }], 5, { ...env, OMNIROUTE_MODEL: 'm1', OLLAMA_MODEL: 'qwen' })
   assert.deepEqual(ids(own), [`${SHARED_OWNER}:omniroute`, 'u1:groq', `${SHARED_OWNER}:ollama`])
   assert.equal(own[0].models.strong, 'm1')
   assert.equal(own[2].models.fast, 'qwen')
-  assert.deepEqual(ids(build([], 2, env)), [`${SHARED_OWNER}:omniroute`, `${SHARED_OWNER}:ollama`])
+  assert.deepEqual(ids(build([], 5, env)), [`${SHARED_OWNER}:omniroute`, `${SHARED_OWNER}:ollama`])
+})
+
+test('buildSources: owner pool precedes server Groq and LLM7; respects owner Gemini opt-in', () => {
+  const ownerPool = {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'mistral', apiKey: 'owner-ms', baseUrl: null, model: null },
+      { provider: 'gemini', apiKey: 'owner-gem', baseUrl: null, model: null },
+      { provider: 'cerebras', apiKey: 'owner-cb', baseUrl: null, model: null },
+      { provider: 'groq', apiKey: 'owner-groq', baseUrl: null, model: null },
+    ],
+  }
+  // Even if tester opted into Gemini, owner's Gemini key stays gated on owner's opt-in.
+  const withoutOptIn = build([], 0, GROQ_ENV, true, ownerPool)
+  assert.deepEqual(ids(withoutOptIn), [
+    'owner-1:groq',
+    'owner-1:cerebras',
+    'owner-1:mistral',
+    `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
+  ])
+  assert.equal(withoutOptIn[0].apiKey, 'owner-groq')
+  assert.equal(withoutOptIn[0].shared, true)
+  assert.equal(withoutOptIn[3].apiKey, 'server-groq-key')
+  assert.equal(withoutOptIn[4].apiKey, null)
+
+  // With owner Gemini opt-in, owner's Gemini key joins in PROVIDERS order.
+  const withOptIn = build([], 0, GROQ_ENV, false, { ...ownerPool, geminiOptIn: true })
+  assert.deepEqual(ids(withOptIn), [
+    'owner-1:groq',
+    'owner-1:gemini',
+    'owner-1:cerebras',
+    'owner-1:mistral',
+    `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
+  ])
+
+  // User with own keys never touches owner pool, server Groq, or LLM7.
+  const own = build([{ provider: 'openrouter', apiKey: 'user-or', baseUrl: null, model: null }], 0, GROQ_ENV, false, {
+    ...ownerPool,
+    geminiOptIn: true,
+  })
+  assert.deepEqual(ids(own), ['u1:openrouter'])
+  assert.equal(own[0].shared, undefined)
+})
+
+test('buildSources: skips providers without server or owner key and malformed owner keys', () => {
+  const withoutServerGroq = build([], 0, { GROQ_API_KEY: '   ' })
+  assert.deepEqual(ids(withoutServerGroq), [`${SHARED_OWNER}:llm7`])
+
+  const ownerWithBadAndGood = build([], 0, {}, false, {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'cloudflare', apiKey: 'not-valid-format', baseUrl: null, model: null },
+      { provider: 'cerebras', apiKey: 'cb-owner-key', baseUrl: null, model: null },
+      { provider: 'llm7', apiKey: 'should-ignore', baseUrl: null, model: null },
+    ],
+  })
+  assert.deepEqual(ids(ownerWithBadAndGood), ['owner-1:cerebras', `${SHARED_OWNER}:llm7`])
+})
+
+test('buildSources: owner custom address is never lent to other users', () => {
+  const sources = build([], 0, GROQ_ENV, false, {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'custom', apiKey: 'owner-custom', baseUrl: 'https://llm.example.com/v1', model: 'm' },
+      { provider: 'cerebras', apiKey: 'owner-cb', baseUrl: null, model: null },
+    ],
+  })
+  assert.deepEqual(ids(sources), ['owner-1:cerebras', `${SHARED_OWNER}:groq`, `${SHARED_OWNER}:llm7`])
+  assert.ok(sources.every((s) => !s.userSupplied))
+})
+
+test('routeChatWith: shared pool rotates through owner keys, then server Groq, then LLM7 last', async () => {
+  const ownerPool = {
+    ownerId: 'owner-1',
+    geminiOptIn: false,
+    keys: [
+      { provider: 'cerebras', apiKey: 'owner-cb', baseUrl: null, model: null },
+      { provider: 'mistral', apiKey: 'owner-ms', baseUrl: null, model: null },
+    ],
+  }
+  const sources = build([], 0, GROQ_ENV, false, ownerPool)
+  assert.deepEqual(ids(sources), [
+    'owner-1:cerebras',
+    'owner-1:mistral',
+    `${SHARED_OWNER}:groq`,
+    `${SHARED_OWNER}:llm7`,
+  ])
+
+  const { store } = memStore()
+  const { impl, calls } = fakeFetch({
+    'api.cerebras.ai': { status: 429, body: { error: { message: 'requests per day (RPD)' } } },
+    'api.mistral.ai': { status: 402, body: {} },
+    'api.groq.com': { status: 429, body: { error: { message: 'daily limit' } } },
+    'api.llm7.io': { status: 200, body: okBody('from llm7') },
+  })
+  const res = await routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ)
+  assert.equal(res.provider, 'llm7')
+  assert.equal(res.text, 'from llm7')
+  assert.equal(res.shared, true)
+  assert.deepEqual(
+    calls.map((c) => new URL(c.url).hostname),
+    ['api.cerebras.ai', 'api.mistral.ai', 'api.groq.com', 'api.llm7.io']
+  )
+})
+
+test('sharedAppsPerDay, sharedDailyCap, checkSharedLimit, and stop messages', () => {
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: '3' }), 3)
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: '0' }), 0)
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: 'bad' }), 5)
+  assert.equal(sharedAppsPerDay({ HIRELOOP_SHARED_APPS_PER_DAY: '-2' }), 5)
+
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: '20' }), 20)
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: '0' }), 0)
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: 'nope' }), 150)
+  assert.equal(sharedDailyCap({ HIRELOOP_SHARED_DAILY_CAP: '-1' }), 150)
+
+  const env = { HIRELOOP_SHARED_APPS_PER_DAY: '3', HIRELOOP_SHARED_DAILY_CAP: '10' }
+  assert.equal(checkSharedLimit({ userSharedToday: 2, siteSharedToday: 9, env }), null)
+
+  const userHit = checkSharedLimit({ userSharedToday: 3, siteSharedToday: 10, env })
+  assert.equal(userHit?.reason, 'user_daily_limit')
+  assert.equal(userHit?.limit, 3)
+
+  const siteHit = checkSharedLimit({ userSharedToday: 2, siteSharedToday: 10, env })
+  assert.equal(siteHit?.reason, 'site_daily_cap')
+  assert.equal(siteHit?.limit, 10)
+  assert.match(siteHit?.message ?? '', /10 applications/)
+  assert.match(siteHit?.message ?? '', /00:00 UTC/)
+  assert.match(siteHit?.message ?? '', /free AI key/i)
+
+  const singular = sharedLimitMessage('user_daily_limit', 1)
+  assert.match(singular, /1 tailored application\b/)
+  assert.match(singular, /00:00 UTC/)
+  assert.match(singular, /free AI key/i)
+
+  const defaultUserErr = new QuotaExhaustedError('user_daily_limit')
+  assert.match(defaultUserErr.message, /00:00 UTC/)
+  assert.match(defaultUserErr.message, /free AI key/i)
+  const defaultSiteErr = new QuotaExhaustedError('site_daily_cap')
+  assert.match(defaultSiteErr.message, /00:00 UTC/)
+  assert.match(defaultSiteErr.message, /free AI key/i)
 })
 
 test('buildSources: self-hosted sources get the longer local time limit, cloud ones the default', () => {
@@ -342,8 +533,27 @@ test('providers table: appsPerDay follows the formula where limits are published
   }
   assert.equal(PROVIDERS.find((p) => p.id === 'groq')!.appsPerDay, 28)
   assert.equal(PROVIDERS.find((p) => p.id === 'openrouter')!.appsPerDay, 25)
+  assert.equal(PROVIDERS.find((p) => p.id === 'cerebras')!.appsPerDay, 142)
+  assert.equal(PROVIDERS.find((p) => p.id === 'cerebras')!.trainsOnPrompts, false)
+  assert.equal(PROVIDERS.find((p) => p.id === 'mistral')!.appsPerDay, 0)
+  assert.equal(PROVIDERS.find((p) => p.id === 'mistral')!.trainsOnPrompts, true)
   assert.equal(PROVIDERS.find((p) => p.id === 'gemini')!.optIn, true)
   assert.equal(PROVIDERS.some((p) => p.id === 'kilo'), false)
+
+  const overridden = applyEnvOverrides(PROVIDERS, {
+    AI_BASEURL_CEREBRAS: 'https://proxy.example.com/cerebras/v1/',
+    AI_MODEL_STRONG_CEREBRAS: 'cb-strong',
+    AI_MODEL_FAST_CEREBRAS: 'cb-fast',
+    AI_BASEURL_MISTRAL: 'https://proxy.example.com/mistral/v1/',
+    AI_MODEL_STRONG_MISTRAL: 'ms-strong',
+    AI_MODEL_FAST_MISTRAL: 'ms-fast',
+  })
+  const cb = overridden.find((p) => p.id === 'cerebras')!
+  assert.equal(cb.baseUrl, 'https://proxy.example.com/cerebras/v1')
+  assert.deepEqual(cb.models, { strong: 'cb-strong', fast: 'cb-fast' })
+  const ms = overridden.find((p) => p.id === 'mistral')!
+  assert.equal(ms.baseUrl, 'https://proxy.example.com/mistral/v1')
+  assert.deepEqual(ms.models, { strong: 'ms-strong', fast: 'ms-fast' })
 })
 
 // ---------------------------------------------------------------------------
@@ -394,7 +604,7 @@ test('routeChatWith: falls through a 429 to the next source, marks the first exh
     'b.example.com': { status: 200, body: okBody('tailored resume') },
   })
   const r = await routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ)
-  assert.deepEqual(r, { text: 'tailored resume', tokens: 123, provider: 'b', model: 'b-big', truncated: false })
+  assert.deepEqual(r, { text: 'tailored resume', tokens: 123, provider: 'b', model: 'b-big', truncated: false, shared: false })
   assert.equal(calls.length, 2)
   assert.deepEqual(log.exhausted, ['u1:a'])
   assert.deepEqual(log.recorded, [
@@ -446,13 +656,13 @@ test('routeChatWith: default cooldown is 60 s when no retry time is given', asyn
   const { impl } = fakeFetch({ 'a.example.com': { status: 429, body: { errors: [{ code: 3040 }] } } })
   await assert.rejects(
     routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow, cooldowns }, REQ),
-    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
   )
   assert.equal(cooldowns.get('u1:a'), fixedNow().getTime() + 60_000)
   // While cooling down there is nothing left to try.
   await assert.rejects(
     routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow, cooldowns }, REQ),
-    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
   )
 })
 
@@ -565,7 +775,7 @@ test('routeChatWith: request URL, headers and body', async () => {
       { provider: 'groq', apiKey: 'groq-key', baseUrl: null, model: null },
       { provider: 'cloudflare', apiKey: `${acct}:cf-token`, baseUrl: null, model: null },
     ],
-    tailoredCount: 0,
+    userSharedToday: 0,
     geminiOptIn: false,
     env: {},
   })
@@ -747,5 +957,187 @@ test('testKeyWith: errors are short, human, and never contain the key', async ()
     const { impl } = fakeFetch({ 'a.example.com': { status: 200, body: { nope: true } } })
     const r = await testKeyWith(impl, s)
     assert.equal(r.ok, false)
+  }
+})
+
+// ---------------------------------------------------------------------------
+// classifyFailure: body-only retry hint (bug 1)
+
+test('classifyFailure: 429 with try-again hint only in body is throttled', () => {
+  // No Retry-After header, body says "try again in 7.5s" (Groq style)
+  const body = 'Rate limit reached. Please try again in 7.5s.'
+  const r = classifyFailure(429, noHeaders, body)
+  assert.equal(r.kind, 'throttled')
+  assert.equal(r.retryAfterMs, 7500)
+})
+
+// ---------------------------------------------------------------------------
+// routeChatWith: 'busy' and 'key_rejected' outcomes (bugs 1 & 2)
+
+test('routeChatWith: all-throttled gives busy and does not mark exhausted', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null }), src('b', { strong: 'b-big', fast: null })]
+  const { store, log } = memStore()
+  const { impl } = fakeFetch({
+    'a.example.com': { status: 429, body: { error: { message: 'tokens per minute (TPM) exceeded' } } },
+    'b.example.com': { status: 429, body: { error: { message: 'tokens per minute (TPM) exceeded' } } },
+  })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
+  )
+  assert.deepEqual(log.exhausted, [], 'throttled sources must not be marked exhausted')
+})
+
+test('routeChatWith: throttled with short retry-after retries and succeeds', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null })]
+  const { store, log } = memStore()
+  const slept: number[] = []
+  const { impl, calls } = fakeFetch({
+    'a.example.com': [
+      { status: 429, body: { error: { message: 'tokens per minute (TPM)' } }, headers: { 'retry-after': '5' } },
+      { status: 200, body: okBody('retried ok') },
+    ],
+  })
+  const r = await routeChatWith(
+    { sources, store, fetchImpl: impl, now: fixedNow, sleep: (ms) => { slept.push(ms); return Promise.resolve() } },
+    REQ
+  )
+  assert.equal(r.text, 'retried ok')
+  assert.equal(calls.length, 2)
+  assert.equal(slept.length, 1)
+  assert.equal(slept[0], 5000)
+  assert.deepEqual(log.exhausted, [], 'throttled source must not be marked exhausted after retry')
+})
+
+test('routeChatWith: throttled with retry-after > 20s does not retry, gives busy', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null })]
+  const { store } = memStore()
+  const slept: number[] = []
+  const { impl, calls } = fakeFetch({
+    'a.example.com': { status: 429, body: { error: { message: 'rpm exceeded' } }, headers: { 'retry-after': '30' } },
+  })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow, sleep: (ms) => { slept.push(ms); return Promise.resolve() } }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'busy'
+  )
+  assert.equal(calls.length, 1, 'retry-after > 20 s: no retry attempt')
+  assert.equal(slept.length, 0)
+})
+
+test('routeChatWith: user-owned key auth failure gives key_rejected', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null })]
+  const { store, log } = memStore()
+  const { impl } = fakeFetch({ 'a.example.com': { status: 401, body: { error: { message: 'Invalid API Key' } } } })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'key_rejected'
+  )
+  assert.equal(log.notes.length, 1)
+  assert.equal(log.notes[0].ok, false)
+})
+
+test('routeChatWith: shared source auth failure is all_exhausted not key_rejected', async () => {
+  const sources = [src('a', { strong: 'a-big', fast: null }, { owner: SHARED_OWNER })]
+  const { store } = memStore()
+  const { impl } = fakeFetch({ 'a.example.com': { status: 401 } })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+  )
+})
+
+test('routeChatWith: shared owner key auth failure gives all_exhausted (not key_rejected) and hides provider name', async () => {
+  const sources = [src('cerebras', { strong: 'c-big', fast: null }, { owner: 'owner-1', shared: true })]
+  const { store, log } = memStore()
+  const { impl } = fakeFetch({ 'cerebras.example.com': { status: 401 } })
+  let caught: unknown
+  try {
+    await routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ)
+  } catch (e) {
+    caught = e
+  }
+  assert.ok(caught instanceof QuotaExhaustedError)
+  assert.equal(caught.reason, 'all_exhausted')
+  assert.equal(caught.message.includes('cerebras'), false)
+  assert.deepEqual(log.exhausted, ['owner-1:cerebras'])
+  assert.equal(log.notes.length, 1)
+  assert.equal(log.notes[0].owner, 'owner-1')
+  assert.equal(log.notes[0].ok, false)
+})
+
+test('routeChatWith: mixed auth and daily quota gives all_exhausted not key_rejected', async () => {
+  // user-owned auth fail + shared daily quota → all_exhausted
+  const userSrc = src('a', { strong: 'a-big', fast: null })
+  const sharedSrc = src('b', { strong: 'b-big', fast: null }, { owner: SHARED_OWNER })
+  const sources = [userSrc, sharedSrc]
+  const { store } = memStore()
+  const { impl } = fakeFetch({
+    'a.example.com': { status: 401 },
+    'b.example.com': { status: 402, body: {} },
+  })
+  await assert.rejects(
+    routeChatWith({ sources, store, fetchImpl: impl, now: fixedNow }, REQ),
+    (e: unknown) => e instanceof QuotaExhaustedError && e.reason === 'all_exhausted'
+  )
+})
+
+// ---------------------------------------------------------------------------
+// New private address ranges (bug 5)
+
+test('isPrivateAddress: 198.18.0.0/15 benchmark range', () => {
+  assert.equal(isPrivateAddress('198.18.0.0'), true)
+  assert.equal(isPrivateAddress('198.18.0.1'), true)
+  assert.equal(isPrivateAddress('198.19.255.255'), true)
+  assert.equal(isPrivateAddress('198.17.255.255'), false)
+  assert.equal(isPrivateAddress('198.20.0.0'), false)
+})
+
+test('isPrivateAddress: 192.0.0.0/24 IANA special', () => {
+  assert.equal(isPrivateAddress('192.0.0.0'), true)
+  assert.equal(isPrivateAddress('192.0.0.170'), true)
+  assert.equal(isPrivateAddress('192.0.0.255'), true)
+  assert.equal(isPrivateAddress('192.0.1.0'), false)
+})
+
+test('isPrivateAddress: 2002::/16 6to4 with private embedded IPv4', () => {
+  // 2002:a9fe:a9fe::1 = 6to4 of 169.254.169.254 (link-local → private)
+  assert.equal(isPrivateAddress('2002:a9fe:a9fe::1'), true, '6to4 link-local')
+  // 2002:c0a8:0101:: = 6to4 of 192.168.1.1 (private)
+  assert.equal(isPrivateAddress('2002:c0a8:0101::'), true, '6to4 private 192.168.x.x')
+  // 2002:8080:8080:: = 6to4 of 128.128.128.128 (public → not private)
+  assert.equal(isPrivateAddress('2002:8080:8080::'), false, '6to4 public')
+})
+
+test('isPrivateAddress: 64:ff9b::/96 NAT64 with private embedded IPv4', () => {
+  // 64:ff9b::a9fe:a9fe = NAT64 of 169.254.169.254 (link-local → private)
+  assert.equal(isPrivateAddress('64:ff9b::a9fe:a9fe'), true, 'NAT64 link-local')
+  // 64:ff9b::808:808 = NAT64 of 8.8.8.8 (public → not private)
+  assert.equal(isPrivateAddress('64:ff9b::808:808'), false, 'NAT64 public')
+})
+
+test('isPrivateAddress: 64:ff9b:1::/48 NAT64 variant', () => {
+  // 64:ff9b:1::a9fe:a9fe = NAT64 /48 of 169.254.169.254
+  assert.equal(isPrivateAddress('64:ff9b:1::a9fe:a9fe'), true, 'NAT64/48 link-local')
+  // 64:ff9b:1::808:808 = NAT64 /48 of 8.8.8.8
+  assert.equal(isPrivateAddress('64:ff9b:1::808:808'), false, 'NAT64/48 public')
+})
+
+test('isPrivateAddress: 2001:0000::/32 Teredo', () => {
+  assert.equal(isPrivateAddress('2001::1'), true, 'Teredo 2001:0000::1')
+  assert.equal(isPrivateAddress('2001:0:a9fe:a9fe::1'), true, 'Teredo 2001:0000:...')
+  // 2001:4860::  g[1] = 0x4860 ≠ 0 → NOT Teredo → not blocked by this check
+  assert.equal(isPrivateAddress('2001:4860:4860::8888'), false, 'Google DNS is not Teredo')
+})
+
+test('validateCustomBaseUrl: rejects new IANA special ranges', () => {
+  const shouldBePrivate = [
+    'https://[64:ff9b::a9fe:a9fe]/v1',
+    'https://[2002:a9fe:a9fe::1]/v1',
+    'https://198.18.0.1/v1',
+    'https://192.0.0.170/v1',
+  ]
+  for (const url of shouldBePrivate) {
+    const r = validateCustomBaseUrl(url)
+    assert.equal(r.ok, false, `expected ${url} to be rejected as private`)
   }
 })

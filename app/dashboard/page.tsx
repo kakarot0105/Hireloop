@@ -6,16 +6,30 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Application } from "@/types";
 import {
-  Button,
-  Card,
   Badge,
+  EmptyState,
+  Monogram,
+  PageHeader,
+  Panel,
+  Skeleton,
+  StatTile,
   Table,
-  TableHeader,
   TableBody,
-  TableRow,
-  TableHead,
   TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "@/components/ui";
+import {
+  INSET,
+  KitIcon,
+  LABEL,
+  LINK_BUTTON,
+  LINK_PRIMARY,
+  SectionRule,
+  SegTabs,
+  enter,
+} from "@/components/settings-kit";
 
 interface ScrapedJob {
   id: string;
@@ -130,223 +144,300 @@ export default function DashboardPage() {
   };
 
   if (isPending || (session && loading)) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   if (!session) return null;
 
+  const tiles: { label: string; value: number; tone: "default" | "mauve" | "green" | "peach" | "blue" }[] = [
+    { label: "Total Jobs", value: stats.total, tone: "default" },
+    { label: "From Search", value: stats.scraped, tone: "blue" },
+    { label: "Resumes Ready", value: stats.tailored, tone: "default" },
+    { label: "Applied", value: stats.applied, tone: "mauve" },
+    { label: "Interviews", value: stats.interview, tone: "peach" },
+    { label: "Offers", value: stats.offers, tone: "green" },
+  ];
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-        <div>
-          <h1 className="text-2xl font-bold">Dashboard</h1>
-          <p className="text-ctp-subtext0 mt-1">
-            Your job search at a glance
-          </p>
-        </div>
-        <div className="flex flex-wrap sm:flex-nowrap w-full sm:w-auto gap-2">
-          <Link href="/search" className="flex-1 sm:flex-none">
-            <Button variant="secondary" className="w-full">Search Jobs</Button>
-          </Link>
-          <Link href="/interview-prep" className="flex-1 sm:flex-none">
-            <Button variant="secondary" className="w-full">Interview Prep</Button>
-          </Link>
-          <Link href="/applications" className="flex-1 sm:flex-none">
-            <Button className="w-full">View Applications</Button>
-          </Link>
-        </div>
-      </div>
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <PageHeader
+        className="animate-enter"
+        eyebrow="Overview"
+        title="Dashboard"
+        subtitle="Your job search at a glance"
+        actions={
+          <>
+            <Link href="/search" className={`${LINK_BUTTON} flex-1 sm:flex-none`}>
+              <KitIcon name="search" className="h-4 w-4 text-ctp-subtext0" />
+              Search Jobs
+            </Link>
+            <Link href="/interview-prep" className={`${LINK_BUTTON} flex-1 sm:flex-none`}>
+              Interview Prep
+            </Link>
+            <Link href="/applications" className={`${LINK_PRIMARY} w-full sm:w-auto`}>
+              View Applications
+              <KitIcon name="arrow" className="h-4 w-4" />
+            </Link>
+          </>
+        }
+      />
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-8">
-        <Card>
-          <div className="text-2xl font-bold">{stats.total}</div>
-          <div className="text-sm text-ctp-subtext0">Total Jobs</div>
-        </Card>
-        <Card>
-          <div className="text-2xl font-bold text-ctp-blue">{stats.scraped}</div>
-          <div className="text-sm text-ctp-subtext0">From Search</div>
-        </Card>
-        <Card>
-          <div className="text-2xl font-bold text-ctp-peach">{stats.tailored}</div>
-          <div className="text-sm text-ctp-subtext0">Resumes Ready</div>
-        </Card>
-        <Card>
-          <div className="text-2xl font-bold text-ctp-mauve">{stats.applied}</div>
-          <div className="text-sm text-ctp-subtext0">Applied</div>
-        </Card>
-        <Card>
-          <div className="text-2xl font-bold text-ctp-blue">{stats.interview}</div>
-          <div className="text-sm text-ctp-subtext0">Interviews</div>
-        </Card>
-        <Card>
-          <div className="text-2xl font-bold text-ctp-green">{stats.offers}</div>
-          <div className="text-sm text-ctp-subtext0">Offers 🎉</div>
-        </Card>
+      <div className="animate-enter mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4" {...enter(1)}>
+        {tiles.map((t) => (
+          <StatTile key={t.label} label={t.label} value={t.value} tone={t.value ? t.tone : "default"} />
+        ))}
       </div>
 
       {/* Free Tier Usage */}
       {usage && (
-        <Card className="mb-8">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-semibold text-sm">Free Tier Usage</h2>
-            <Link href="/settings" className="text-xs text-ctp-mauve hover:underline">
-              Add API Keys →
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            {[
-              { label: "Searches", data: usage.searches },
-              { label: "Tailored Resumes", data: usage.tailored_resumes },
-              { label: "Evaluations", data: usage.evaluations },
-              { label: "CV Generations", data: usage.cv_generations },
-              ...(usage.interview_prep
-                ? [{ label: "Interview Prep", data: usage.interview_prep }]
-                : []),
-            ].map((item) => {
-              const remaining = item.data.limit - item.data.used;
-              const pct = (item.data.used / item.data.limit) * 100;
-              return (
-                <div key={item.label}>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-ctp-subtext0">{item.label}</span>
-                    <span className={remaining === 0 ? "text-ctp-red font-medium" : "text-ctp-subtext1"}>
-                      {remaining}/{item.data.limit} left
-                    </span>
+        <div className="animate-enter mt-4" {...enter(2)}>
+          <Panel>
+            <div className="mb-5 flex items-start justify-between gap-3">
+              <div>
+                <p className={LABEL}>Allowance</p>
+                <h2 className="mt-0.5 font-display text-lg font-semibold tracking-tight text-ctp-text">Free Tier Usage</h2>
+              </div>
+              <Link
+                href="/settings"
+                className="-my-1.5 inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded text-sm font-medium text-ctp-mauve transition-colors duration-150 hover:text-ctp-lavender focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve sm:min-h-0 sm:py-1.5"
+              >
+                Add API Keys
+                <KitIcon name="arrow" className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-5">
+              {[
+                { label: "Searches", data: usage.searches },
+                { label: "Tailored Resumes", data: usage.tailored_resumes },
+                { label: "Evaluations", data: usage.evaluations },
+                { label: "CV Generations", data: usage.cv_generations },
+                ...(usage.interview_prep
+                  ? [{ label: "Interview Prep", data: usage.interview_prep }]
+                  : []),
+              ].map((item) => {
+                const remaining = item.data.limit - item.data.used;
+                const pct = (item.data.used / item.data.limit) * 100;
+                return (
+                  <div key={item.label} className="min-w-0">
+                    <div className="mb-2 flex items-baseline justify-between gap-3 text-xs">
+                      <span className="truncate text-ctp-subtext0">{item.label}</span>
+                      <span
+                        className={`shrink-0 font-mono tabular-nums ${remaining === 0 ? "font-medium text-ctp-red" : "text-ctp-subtext1"}`}
+                      >
+                        {remaining}/{item.data.limit} left
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-ctp-surface2">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-200 ${
+                          pct >= 100 ? "bg-ctp-red" : pct >= 60 ? "bg-ctp-peach" : "bg-ctp-green"
+                        }`}
+                        style={{ width: `${Math.min(pct, 100)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 bg-ctp-surface1 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        pct >= 100 ? "bg-ctp-red" : pct >= 60 ? "bg-ctp-peach" : "bg-ctp-green"
-                      }`}
-                      style={{ width: `${Math.min(pct, 100)}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
+                );
+              })}
+            </div>
+          </Panel>
+        </div>
       )}
 
       {/* Tabs */}
-      <div className="flex gap-1 mb-4 border-b border-ctp-surface1">
-        {[
-          { key: "all", label: "All Jobs", count: stats.total },
-          { key: "scraped", label: "From Search", count: stats.scraped },
-        ].map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setActiveTab(t.key as typeof activeTab)}
-            className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors -mb-px border-b-2 ${
-              activeTab === t.key
-                ? "border-ctp-mauve text-ctp-mauve"
-                : "border-transparent text-ctp-subtext0 hover:text-ctp-text"
-            }`}
-          >
-            {t.label}
-            <span className="ml-1.5 text-xs bg-ctp-surface1 px-1.5 py-0.5 rounded-full">
-              {t.count}
-            </span>
-          </button>
-        ))}
+      <div className="animate-enter mt-10" {...enter(3)}>
+        <SectionRule label="Jobs" className="mb-4" />
+        <SegTabs
+          label="Which jobs to show"
+          value={activeTab}
+          onChange={setActiveTab}
+          items={[
+            { key: "all", label: "All Jobs", icon: "list", count: stats.total },
+            { key: "scraped", label: "From Search", icon: "search", count: stats.scraped },
+          ]}
+          className="w-full sm:w-auto"
+        />
       </div>
 
       {/* Table */}
-      {displayItems.length === 0 ? (
-        <Card className="text-center py-12">
-          <p className="text-ctp-subtext0 mb-4">
-            {activeTab === "scraped"
-              ? "No jobs from search yet. Run a search to find jobs!"
-              : "No applications yet"}
-          </p>
-          <div className="flex gap-2 justify-center">
-            <Link href="/profile">
-              <Button variant="secondary">Upload Resume</Button>
-            </Link>
-            <Link href="/search">
-              <Button>Search Jobs</Button>
-            </Link>
-          </div>
-        </Card>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>#</TableHead>
-              <TableHead>Date</TableHead>
-              <TableHead>Company</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Score</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {displayItems.map((item, i) => (
-              <TableRow key={item.id || i}>
-                <TableCell className="text-ctp-overlay0">{i + 1}</TableCell>
-                <TableCell className="text-ctp-subtext0 whitespace-nowrap">
-                  {new Date(item.created_at).toLocaleDateString()}
-                </TableCell>
-                <TableCell className="font-medium">
-                  {item.company || "—"}
-                </TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-2">
-                    {item.role || "—"}
-                    {item.is_scraped && (
-                      <Badge color="blue" size="sm">Auto</Badge>
-                    )}
-                    {item.has_tailored_resume && (
-                      <Badge color="green" size="sm">Ready</Badge>
-                    )}
+      <div className="animate-enter mt-4" {...enter(4)}>
+        {displayItems.length === 0 ? (
+          <EmptyState
+            icon={<KitIcon name={activeTab === "scraped" ? "search" : "doc"} className="h-6 w-6" />}
+            title={activeTab === "scraped" ? "No jobs from search yet" : "No applications yet"}
+            description={
+              activeTab === "scraped"
+                ? "Run a search to find jobs!"
+                : "Upload your resume, then search for jobs to fill this list."
+            }
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link href="/profile" className={LINK_BUTTON}>
+                  <KitIcon name="upload" className="h-4 w-4 text-ctp-subtext0" />
+                  Upload Resume
+                </Link>
+                <Link href="/search" className={LINK_PRIMARY}>
+                  <KitIcon name="search" className="h-4 w-4" />
+                  Search Jobs
+                </Link>
+              </div>
+            }
+          />
+        ) : (
+          <>
+            {/* Phones and tablets: one row per job. */}
+            <ul
+              role="list"
+              className={`lg:hidden divide-y divide-ctp-surface1 overflow-hidden rounded-xl border border-ctp-surface1 bg-ctp-mantle ${INSET}`}
+            >
+              {displayItems.map((item, i) => (
+                <li key={item.id || i} className="flex gap-3 p-4">
+                  <Monogram name={item.company || "?"} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium leading-snug text-ctp-text">{item.role || "—"}</p>
+                        <p className="mt-0.5 break-words text-sm text-ctp-subtext0">{item.company || "—"}</p>
+                      </div>
+                      <span className="shrink-0 pt-0.5 font-mono text-[11px] tabular-nums text-ctp-subtext0">
+                        {new Date(item.created_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <Badge color={statusColor(item.status)} size="sm">
+                        {item.status}
+                      </Badge>
+                      <Badge color={scoreColor(item.score)} size="sm">
+                        <span className="text-[10px] uppercase tracking-[0.1em]">Score</span>
+                        {item.score || "—"}
+                      </Badge>
+                      {item.is_scraped && <Badge color="blue" size="sm">Auto</Badge>}
+                      {item.has_tailored_resume && <Badge color="green" size="sm">Ready</Badge>}
+                    </div>
+                    <RowActions item={item} className="mt-3" />
                   </div>
-                </TableCell>
-                <TableCell>
-                  <Badge color={scoreColor(item.score)}>
-                    {item.score || "—"}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  <Badge color={statusColor(item.status)}>{item.status}</Badge>
-                </TableCell>
-                <TableCell>
-                  <div className="flex gap-2">
-                    {item.is_scraped && (
-                      <Link href="/applications">
-                        <Button variant="secondary" size="sm">
-                          {item.has_tailored_resume ? "View Resume" : "View"}
-                        </Button>
-                      </Link>
-                    )}
-                    {"evaluation_report" in item && item.evaluation_report && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          const w = window.open("", "_blank");
-                          if (w) {
-                            w.document.write(
-                              `<pre style="background:#1e1e2e;color:#cdd6f4;padding:2rem;font-family:monospace;white-space:pre-wrap;">${item.evaluation_report}</pre>`
-                            );
-                          }
-                        }}
-                      >
-                        View Report
-                      </Button>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+                </li>
+              ))}
+            </ul>
+
+            {/* Wider screens: the table. */}
+            <div className="hidden lg:block">
+              <Table>
+                <TableHeader>
+                  <tr>
+                    <TableHead className="w-12">#</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Company</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Score</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Actions</TableHead>
+                  </tr>
+                </TableHeader>
+                <TableBody>
+                  {displayItems.map((item, i) => (
+                    <TableRow key={item.id || i}>
+                      <TableCell className="font-mono text-xs tabular-nums !text-ctp-subtext0">
+                        {String(i + 1).padStart(2, "0")}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-xs tabular-nums !text-ctp-subtext0">
+                        {new Date(item.created_at).toLocaleDateString()}
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-3">
+                          <Monogram name={item.company || "?"} size="sm" />
+                          <span className="min-w-0">{item.company || "—"}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {item.role || "—"}
+                          {item.is_scraped && (
+                            <Badge color="blue" size="sm">Auto</Badge>
+                          )}
+                          {item.has_tailored_resume && (
+                            <Badge color="green" size="sm">Ready</Badge>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge color={scoreColor(item.score)}>
+                          {item.score || "—"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge color={statusColor(item.status)}>{item.status}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <RowActions item={item} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Small action in a row: 44 px tall on phones, 32 px from md up (as on Run Hireloop). */
+const ACTION =
+  "inline-flex h-11 md:h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ctp-overlay0 bg-ctp-base px-3 text-xs font-medium text-ctp-subtext1 transition-colors duration-150 hover:border-ctp-mauve/60 hover:text-ctp-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve";
+
+type DashItem = (Application & { is_scraped: boolean; has_tailored_resume: boolean }) | ScrapedJob;
+
+/** View (for search results) and View Report (when an evaluation exists), same as before. */
+function RowActions({ item, className = "" }: { item: DashItem; className?: string }) {
+  const hasView = item.is_scraped;
+  const hasReport = "evaluation_report" in item && !!item.evaluation_report;
+  if (!hasView && !hasReport) return null;
+  return (
+    <div className={`flex flex-wrap gap-2 ${className}`}>
+      {hasView && (
+        <Link href="/applications" className={ACTION}>
+          <KitIcon name="doc" className="h-3.5 w-3.5" />
+          {item.has_tailored_resume ? "View Resume" : "View"}
+        </Link>
       )}
+      {"evaluation_report" in item && item.evaluation_report && (
+        <button
+          type="button"
+          className={ACTION}
+          onClick={() => {
+            const w = window.open("", "_blank");
+            if (w) {
+              w.document.write(
+                `<pre style="background:#1e1e2e;color:#cdd6f4;padding:2rem;font-family:monospace;white-space:pre-wrap;">${item.evaluation_report}</pre>`
+              );
+            }
+          }}
+        >
+          View Report
+          <KitIcon name="external" className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Same outline as the loaded page, so nothing jumps when the data arrives. */
+function DashboardSkeleton() {
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10" role="status" aria-label="Loading">
+      <Skeleton variant="line" className="w-20 !h-3" />
+      <Skeleton variant="line" className="mt-3 w-48 !h-9" />
+      <Skeleton variant="line" className="mt-3 w-64 max-w-full" />
+      <div className="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <Skeleton key={i} className="h-[104px]" />
+        ))}
+      </div>
+      <Skeleton className="mt-4 h-36" />
+      <Skeleton className="mt-10 h-[54px] w-full sm:w-80" />
+      <Skeleton className="mt-4 h-64" />
     </div>
   );
 }

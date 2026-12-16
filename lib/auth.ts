@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { genericOAuth } from "better-auth/plugins";
+import { sendPasswordResetEmail } from "@/lib/password-reset-email";
 
 function createDatabase() {
   if (process.env.DATABASE_URL) {
@@ -47,6 +48,13 @@ export const auth = betterAuth({
   database: createDatabase(),
   emailAndPassword: {
     enabled: true,
+    // Not awaited, so the reply takes the same time whether or not the email
+    // has an account. Missing Resend settings only log a warning.
+    sendResetPassword: async ({ user, url }) => {
+      void sendPasswordResetEmail(user.email, url);
+    },
+    // A reset signs out every other device.
+    revokeSessionsOnPasswordReset: true,
   },
   socialProviders: {
     ...(process.env.GOOGLE_CLIENT_ID

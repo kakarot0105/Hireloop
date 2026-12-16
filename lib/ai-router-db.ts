@@ -8,15 +8,18 @@ import { PROVIDERS, SHARED_OWNER, type ProviderInfo } from '@/lib/ai-providers'
 import {
   applyEnvOverrides,
   buildSources,
+  checkSharedLimit,
   isPrivateAddress,
   routeChatWith,
+  sharedAppsPerDay,
+  sharedDailyCap,
   sourceForKey,
   splitCloudflareKey,
   testKeyWith,
   utcDay,
   validateCustomBaseUrl,
-  FREE_APPLICATIONS,
   type ChatResult,
+  type OwnerPool,
   type RouterStore,
   type Source,
   type Task,
@@ -105,11 +108,36 @@ export const pgRouterStore: RouterStore = {
   },
 }
 
-/** Rows in auto_applications for the user that already have a tailored resume. */
-export async function countTailored(userId: string): Promise<number> {
+function utcDayBounds(now = new Date()): { start: Date; end: Date } {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) }
+}
+
+/** Rows in auto_applications tailored on the shared pool today (UTC) for one user. */
+export async function countUserSharedTailoredToday(userId: string, now = new Date()): Promise<number> {
+  const { start, end } = utcDayBounds(now)
   const { rows } = await getPool().query(
-    'SELECT count(*)::int AS n FROM auto_applications WHERE user_id = $1 AND resume_md IS NOT NULL',
-    [userId]
+    `SELECT count(*)::int AS n
+       FROM auto_applications
+      WHERE user_id = $1
+        AND tailored_shared = true
+        AND tailored_at >= $2
+        AND tailored_at < $3`,
+    [userId, start, end]
+  )
+  return Number(rows[0]?.n ?? 0)
+}
+
+/** Rows in auto_applications tailored on the shared pool today (UTC) across the whole site. */
+export async function countSiteSharedTailoredToday(now = new Date()): Promise<number> {
+  const { start, end } = utcDayBounds(now)
+  const { rows } = await getPool().query(
+    `SELECT count(*)::int AS n
+       FROM auto_applications
+      WHERE tailored_shared = true
+        AND tailored_at >= $1
+        AND tailored_at < $2`,
+    [start, end]
   )
   return Number(rows[0]?.n ?? 0)
 }
@@ -139,13 +167,48 @@ async function loadUserKeys(userId: string): Promise<UserKey[]> {
   return keys
 }
 
+export function getOwnerEmail(envObj: Record<string, string | undefined> = env()): string | null {
+  const raw = envObj.HIRELOOP_OWNER_EMAIL?.trim().toLowerCase()
+  return raw || null
+}
+
+export function isOwnerEmail(
+  email: string | null | undefined,
+  envObj: Record<string, string | undefined> = env()
+): boolean {
+  const owner = getOwnerEmail(envObj)
+  if (!owner || !email) return false
+  return email.trim().toLowerCase() === owner
+}
+
+/** Loads the owner's saved keys and Gemini opt-in when HIRELOOP_OWNER_EMAIL matches a user. */
+export async function loadOwnerPool(alreadyLoaded?: {
+  userId: string
+  userKeys: UserKey[]
+  geminiOptIn: boolean
+}): Promise<OwnerPool | null> {
+  const ownerEmail = getOwnerEmail()
+  if (!ownerEmail) return null
+  const { rows } = await getPool().query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [ownerEmail])
+  const ownerId = rows[0]?.id as string | undefined
+  if (!ownerId) return null
+  if (alreadyLoaded && alreadyLoaded.userId === ownerId) {
+    return { ownerId, keys: alreadyLoaded.userKeys, geminiOptIn: alreadyLoaded.geminiOptIn }
+  }
+  const [keys, optIn] = await Promise.all([loadUserKeys(ownerId), geminiOptIn(ownerId)])
+  return { ownerId, keys, geminiOptIn: optIn }
+}
+
 async function loadInputs(userId: string) {
-  const [userKeys, tailoredCount, optIn] = await Promise.all([
+  const now = new Date()
+  const [userKeys, userSharedToday, siteSharedToday, optIn] = await Promise.all([
     loadUserKeys(userId),
-    countTailored(userId),
+    countUserSharedTailoredToday(userId, now),
+    countSiteSharedTailoredToday(now),
     geminiOptIn(userId),
   ])
-  return { userKeys, tailoredCount, geminiOptIn: optIn }
+  const ownerPool = await loadOwnerPool({ userId, userKeys, geminiOptIn: optIn })
+  return { userKeys, userSharedToday, siteSharedToday, geminiOptIn: optIn, ownerPool }
 }
 
 export async function loadSources(userId: string): Promise<Source[]> {
@@ -160,9 +223,28 @@ export async function routeChat(input: {
   user: string
   maxTokens: number
 }): Promise<ChatResult> {
-  const sources = await loadSources(input.userId)
+  const inputs = await loadInputs(input.userId)
+  const e = env()
+  const sources = buildSources({ providers: PROVIDERS, userId: input.userId, env: e, ...inputs })
+  const ownOnly = buildSources({
+    providers: PROVIDERS,
+    userId: input.userId,
+    userKeys: inputs.userKeys,
+    userSharedToday: sharedAppsPerDay(e),
+    siteSharedToday: sharedDailyCap(e),
+    geminiOptIn: inputs.geminiOptIn,
+    env: { ...e, OMNIROUTE_URL: undefined, OLLAMA_URL: undefined },
+  })
+  const sharedLimit = ownOnly.length === 0 ? checkSharedLimit({ ...inputs, env: e }) : null
   return routeChatWith(
-    { sources, store: pgRouterStore, fetchImpl: currentFetch(), cooldowns: COOLDOWNS, checkHost },
+    {
+      sources,
+      store: pgRouterStore,
+      fetchImpl: currentFetch(),
+      cooldowns: COOLDOWNS,
+      checkHost,
+      sharedLimit,
+    },
     { task: input.task, system: input.system, user: input.user, maxTokens: input.maxTokens }
   )
 }
@@ -283,29 +365,41 @@ export async function listKeyStatus(userId: string): Promise<KeyStatus[]> {
 export interface RouterState {
   hasOwnKeys: boolean
   tailoredCount: number
+  sharedAppsPerDay: number
   freeApplicationsLeft: number
+  sharedLimitReason: 'user_daily_limit' | 'site_daily_cap' | null
   needsKeys: boolean
   usingSharedPool: boolean
 }
 
 export async function getRouterState(userId: string): Promise<RouterState> {
   const inputs = await loadInputs(userId)
-  // Own keys only: a tailored count at the free limit and no env sources.
+  const e = env()
+  const perDay = sharedAppsPerDay(e)
+  const siteCap = sharedDailyCap(e)
+  // Own keys only: shared counts at the limits and no env or owner sources.
   const own = buildSources({
     providers: PROVIDERS,
     userId,
     userKeys: inputs.userKeys,
-    tailoredCount: FREE_APPLICATIONS,
+    userSharedToday: perDay,
+    siteSharedToday: siteCap,
     geminiOptIn: inputs.geminiOptIn,
-    env: { ...env(), OMNIROUTE_URL: undefined, OLLAMA_URL: undefined },
+    env: { ...e, OMNIROUTE_URL: undefined, OLLAMA_URL: undefined },
   })
-  const all = buildSources({ providers: PROVIDERS, userId, env: env(), ...inputs })
+  const all = buildSources({ providers: PROVIDERS, userId, env: e, ...inputs })
   const hasOwnKeys = own.length > 0
+  const limitHit = hasOwnKeys ? null : checkSharedLimit({ ...inputs, env: e })
+  const userLeft = Math.max(0, perDay - inputs.userSharedToday)
+  const siteLeft = Math.max(0, siteCap - inputs.siteSharedToday)
+  const freeApplicationsLeft = Math.min(userLeft, siteLeft)
   return {
     hasOwnKeys,
-    tailoredCount: inputs.tailoredCount,
-    freeApplicationsLeft: Math.max(0, FREE_APPLICATIONS - inputs.tailoredCount),
+    tailoredCount: inputs.userSharedToday,
+    sharedAppsPerDay: perDay,
+    freeApplicationsLeft,
+    sharedLimitReason: limitHit ? limitHit.reason : null,
     needsKeys: all.length === 0,
-    usingSharedPool: !hasOwnKeys && inputs.tailoredCount < FREE_APPLICATIONS,
+    usingSharedPool: !hasOwnKeys && limitHit === null && all.length > 0,
   }
 }

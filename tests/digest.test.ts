@@ -131,3 +131,18 @@ test('helpers', () => {
   assert.equal(safeHref('not a url'), '#')
   assert.equal(safeHref('https://jobs.lever.co/acme/1'), 'https://jobs.lever.co/acme/1')
 })
+
+test('renderDigest: test runs get their own section and stay out of Needs you', () => {
+  const out = renderDigest(data({ dryRun: true, testRuns: [row('t1', { reason: 'Dry run: the form was filled but not submitted' })] }))
+  assert.match(out.subject, /1 test run,/)
+  const tests = section(out.html, 'test-runs')
+  assert.match(tests, /Engineer t1/)
+  assert.doesNotMatch(section(out.html, 'needs-you'), /Engineer t1/)
+  assert.match(out.text, /Test runs \(filled, not submitted\) \(1\)/)
+})
+
+test('renderDigest: no test-runs section when there are none', () => {
+  const out = renderDigest(data())
+  assert.equal(out.html.includes('data-group="test-runs"'), false)
+  assert.doesNotMatch(out.subject, /test run/)
+})

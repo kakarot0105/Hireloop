@@ -15,6 +15,7 @@ if (!hasDb) {
 }
 
 const userId = `itest-ai-router-${randomUUID()}`
+const ownerId = `itest-ai-owner-${randomUUID()}`
 const day = new Date().toISOString().slice(0, 10)
 
 async function load() {
@@ -39,10 +40,11 @@ after(async () => {
   if (!hasDb) return
   const { db, pool } = await load()
   db.setFetchForTests(null)
-  await pool.query('DELETE FROM ai_usage_daily WHERE owner = $1', [userId])
-  await pool.query('DELETE FROM user_ai_keys WHERE user_id = $1', [userId])
-  await pool.query('DELETE FROM auto_applications WHERE user_id = $1', [userId])
-  await pool.query('DELETE FROM autopilot_settings WHERE user_id = $1', [userId])
+  await pool.query('DELETE FROM ai_usage_daily WHERE owner = ANY($1::text[])', [[userId, ownerId]])
+  await pool.query('DELETE FROM user_ai_keys WHERE user_id = ANY($1::text[])', [[userId, ownerId]])
+  await pool.query('DELETE FROM auto_applications WHERE user_id = ANY($1::text[])', [[userId, ownerId]])
+  await pool.query('DELETE FROM autopilot_settings WHERE user_id = ANY($1::text[])', [[userId, ownerId]])
+  await pool.query('DELETE FROM "user" WHERE id = $1', [ownerId])
   await pool.end()
 })
 
@@ -70,39 +72,91 @@ test('usage upsert adds up across calls and markExhausted sticks for the day', {
   await pool.query('DELETE FROM ai_usage_daily WHERE owner = $1', [userId])
 })
 
-test('countTailored and getRouterState across the two-free switch', { skip: !hasDb }, async () => {
+test('daily shared limits: countUserSharedTailoredToday, countSiteSharedTailoredToday and getRouterState', { skip: !hasDb }, async () => {
   const { db, pool } = await load()
-  const saved = { GROQ_API_KEY: process.env.GROQ_API_KEY, OMNIROUTE_URL: process.env.OMNIROUTE_URL, OLLAMA_URL: process.env.OLLAMA_URL, AUTOPILOT_SHARED_KEYLESS: process.env.AUTOPILOT_SHARED_KEYLESS }
+  const saved = {
+    GROQ_API_KEY: process.env.GROQ_API_KEY,
+    OMNIROUTE_URL: process.env.OMNIROUTE_URL,
+    OLLAMA_URL: process.env.OLLAMA_URL,
+    AUTOPILOT_SHARED_KEYLESS: process.env.AUTOPILOT_SHARED_KEYLESS,
+    HIRELOOP_SHARED_APPS_PER_DAY: process.env.HIRELOOP_SHARED_APPS_PER_DAY,
+    HIRELOOP_SHARED_DAILY_CAP: process.env.HIRELOOP_SHARED_DAILY_CAP,
+  }
   delete process.env.OMNIROUTE_URL
   delete process.env.OLLAMA_URL
   delete process.env.AUTOPILOT_SHARED_KEYLESS
   process.env.GROQ_API_KEY = 'server-key-for-test'
+  process.env.HIRELOOP_SHARED_APPS_PER_DAY = '2'
+  process.env.HIRELOOP_SHARED_DAILY_CAP = '3'
+  const otherUser = `${userId}-other`
   try {
-    assert.equal(await db.countTailored(userId), 0)
+    assert.equal(await db.countUserSharedTailoredToday(userId), 0)
     let st = await db.getRouterState(userId)
-    assert.deepEqual(st, { hasOwnKeys: false, tailoredCount: 0, freeApplicationsLeft: 2, needsKeys: false, usingSharedPool: true })
+    assert.deepEqual(st, {
+      hasOwnKeys: false,
+      tailoredCount: 0,
+      sharedAppsPerDay: 2,
+      freeApplicationsLeft: 2,
+      sharedLimitReason: null,
+      needsKeys: false,
+      usingSharedPool: true,
+    })
 
-    const insert = (n: number, resume: string | null) =>
+    const insert = (uid: string, n: number, tailoredAt: string | null, shared: boolean) =>
       pool.query(
-        'INSERT INTO auto_applications (user_id, company, title, url, resume_md) VALUES ($1, $2, $3, $4, $5)',
-        [userId, 'Acme', 'Engineer', `https://example.com/job/${userId}/${n}`, resume]
+        'INSERT INTO auto_applications (user_id, company, title, url, resume_md, tailored_at, tailored_shared) VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7)',
+        [uid, 'Acme', 'Engineer', `https://example.com/job/${uid}/${n}`, tailoredAt ? '# resume' : null, tailoredAt, shared]
       )
-    await insert(1, '# resume')
-    await insert(2, null) // queued, not tailored: does not count
-    assert.equal(await db.countTailored(userId), 1)
+
+    const nowIso = new Date().toISOString()
+    const yesterdayIso = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+
+    // Yesterday's shared row, queued row, and own-key row do NOT count toward today's shared limits.
+    await insert(userId, 1, yesterdayIso, true)
+    await insert(userId, 2, null, false)
+    await insert(otherUser, 1, nowIso, false)
+    assert.equal(await db.countUserSharedTailoredToday(userId), 0)
+
+    await insert(userId, 3, nowIso, true)
+    assert.equal(await db.countUserSharedTailoredToday(userId), 1)
     st = await db.getRouterState(userId)
     assert.equal(st.freeApplicationsLeft, 1)
     assert.equal(st.usingSharedPool, true)
     assert.equal(st.needsKeys, false)
+    assert.equal(st.sharedLimitReason, null)
     const shared = await db.loadSources(userId)
-    assert.deepEqual(shared.map((s) => `${s.owner}:${s.provider}`), ['__shared__:llm7', '__shared__:groq'])
+    assert.deepEqual(shared.map((s) => `${s.owner}:${s.provider}`), ['__shared__:groq', '__shared__:llm7'])
 
-    await insert(3, '# resume 2')
+    // Reaching user's daily allowance (2) stops shared pool with user_daily_limit.
+    await insert(userId, 4, nowIso, true)
     st = await db.getRouterState(userId)
-    assert.deepEqual(st, { hasOwnKeys: false, tailoredCount: 2, freeApplicationsLeft: 0, needsKeys: true, usingSharedPool: false })
+    assert.deepEqual(st, {
+      hasOwnKeys: false,
+      tailoredCount: 2,
+      sharedAppsPerDay: 2,
+      freeApplicationsLeft: 0,
+      sharedLimitReason: 'user_daily_limit',
+      needsKeys: true,
+      usingSharedPool: false,
+    })
     assert.deepEqual(await db.loadSources(userId), [])
+    await assert.rejects(
+      db.routeChat({ userId, task: 'tailor', system: 's', user: 'u', maxTokens: 50 }),
+      (e: unknown) => (e as { reason?: string }).reason === 'user_daily_limit' && /00:00 UTC/.test(String(e))
+    )
 
-    // Gemini key without opt-in does not count; with opt-in it does.
+    // Another user with 0 used today is still blocked if site cap (3) is reached.
+    await insert(`${otherUser}-b`, 1, nowIso, true)
+    const stOther = await db.getRouterState(otherUser)
+    assert.equal(stOther.sharedLimitReason, 'site_daily_cap')
+    assert.equal(stOther.freeApplicationsLeft, 0)
+    assert.equal(stOther.needsKeys, true)
+    await assert.rejects(
+      db.routeChat({ userId: otherUser, task: 'tailor', system: 's', user: 'u', maxTokens: 50 }),
+      (e: unknown) => (e as { reason?: string }).reason === 'site_daily_cap' && /00:00 UTC/.test(String(e))
+    )
+
+    // Gemini key without opt-in does not count; with opt-in it lifts the limit.
     const { impl } = fakeFetch(200, okReply)
     db.setFetchForTests(impl)
     assert.deepEqual(await db.saveUserKey(userId, 'gemini', 'gemini-test-key'), { ok: true })
@@ -115,13 +169,22 @@ test('countTailored and getRouterState across the two-free switch', { skip: !has
       [userId]
     )
     st = await db.getRouterState(userId)
-    assert.deepEqual(st, { hasOwnKeys: true, tailoredCount: 2, freeApplicationsLeft: 0, needsKeys: false, usingSharedPool: false })
+    assert.deepEqual(st, {
+      hasOwnKeys: true,
+      tailoredCount: 2,
+      sharedAppsPerDay: 2,
+      freeApplicationsLeft: 0,
+      sharedLimitReason: null,
+      needsKeys: false,
+      usingSharedPool: false,
+    })
     const own = await db.loadSources(userId)
     assert.deepEqual(own.map((s) => `${s.owner}:${s.provider}`), [`${userId}:gemini`])
     assert.equal(own[0].apiKey, 'gemini-test-key')
     assert.equal(await db.deleteUserKey(userId, 'gemini'), true)
   } finally {
     db.setFetchForTests(null)
+    await pool.query('DELETE FROM auto_applications WHERE user_id = ANY($1::text[])', [[otherUser, `${otherUser}-b`]])
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
@@ -179,7 +242,7 @@ test('saving a key tests it first, stores ciphertext, listKeyStatus hides it, de
   // noteKeyResult records an error without touching last_ok_at.
   await db.pgRouterStore.noteKeyResult!(userId, 'groq', false, 'Key rejected (HTTP 401)')
   const status = await db.listKeyStatus(userId)
-  assert.deepEqual(status.map((s) => s.provider), ['groq', 'nvidia', 'openrouter', 'gemini', 'cloudflare', 'llm7', 'custom'])
+  assert.deepEqual(status.map((s) => s.provider), ['groq', 'nvidia', 'openrouter', 'gemini', 'cloudflare', 'cerebras', 'mistral', 'llm7', 'custom'])
   const g = status.find((s) => s.provider === 'groq')!
   assert.equal(g.hasKey, true)
   assert.equal(g.lastError, 'Key rejected (HTTP 401)')
@@ -215,4 +278,77 @@ test('saving a key tests it first, stores ciphertext, listKeyStatus hides it, de
   ;({ rows } = await pool.query('SELECT count(*)::int AS n FROM user_ai_keys WHERE user_id = $1', [userId]))
   assert.equal(rows[0].n, 0)
   db.setFetchForTests(null)
+})
+
+test('owner pool: HIRELOOP_OWNER_EMAIL shares owner keys (respecting Gemini opt-in) with testers', { skip: !hasDb }, async () => {
+  const { db, pool } = await load()
+  const saved = {
+    HIRELOOP_OWNER_EMAIL: process.env.HIRELOOP_OWNER_EMAIL,
+    GROQ_API_KEY: process.env.GROQ_API_KEY,
+    OMNIROUTE_URL: process.env.OMNIROUTE_URL,
+    OLLAMA_URL: process.env.OLLAMA_URL,
+    AUTOPILOT_SHARED_KEYLESS: process.env.AUTOPILOT_SHARED_KEYLESS,
+  }
+  delete process.env.OMNIROUTE_URL
+  delete process.env.OLLAMA_URL
+  delete process.env.AUTOPILOT_SHARED_KEYLESS
+  delete process.env.HIRELOOP_OWNER_EMAIL
+  process.env.GROQ_API_KEY = 'server-groq-key'
+
+  const ownerEmail = `Owner-${ownerId}@Example.Test`
+  const testerId = `${userId}-tester`
+  const ownerCerebrasKey = 'csk_owner_secret_test_key_999'
+  const ownerGeminiKey = 'AIza_owner_gemini_test_key_888'
+  try {
+    await pool.query('INSERT INTO "user" (id, name, email) VALUES ($1, $2, $3)', [ownerId, 'Owner', ownerEmail])
+    // Unset HIRELOOP_OWNER_EMAIL means no owner pool.
+    assert.equal(await db.loadOwnerPool(), null)
+
+    const { impl, calls } = fakeFetch(200, okReply)
+    db.setFetchForTests(impl)
+    assert.deepEqual(await db.saveUserKey(ownerId, 'cerebras', ownerCerebrasKey), { ok: true })
+    assert.deepEqual(await db.saveUserKey(ownerId, 'gemini', ownerGeminiKey), { ok: true })
+
+    // Case-insensitive match against "user".email.
+    process.env.HIRELOOP_OWNER_EMAIL = `  ${ownerEmail.toLowerCase()}  `
+    assert.equal(db.isOwnerEmail(ownerEmail.toUpperCase()), true)
+    assert.equal(db.isOwnerEmail('tester@example.test'), false)
+
+    // Owner Gemini opt-in is false: Gemini is excluded from shared pool.
+    let sources = await db.loadSources(testerId)
+    assert.deepEqual(
+      sources.map((s) => `${s.owner}:${s.provider}`),
+      [`${ownerId}:cerebras`, '__shared__:groq', '__shared__:llm7']
+    )
+
+    // Enabling owner Gemini opt-in adds owner's Gemini key in PROVIDERS order.
+    await pool.query(
+      `INSERT INTO autopilot_settings (user_id, gemini_opt_in) VALUES ($1, true)
+       ON CONFLICT (user_id) DO UPDATE SET gemini_opt_in = true`,
+      [ownerId]
+    )
+    sources = await db.loadSources(testerId)
+    assert.deepEqual(
+      sources.map((s) => `${s.owner}:${s.provider}`),
+      [`${ownerId}:gemini`, `${ownerId}:cerebras`, '__shared__:groq', '__shared__:llm7']
+    )
+
+    // Tester run uses owner's first eligible key (Gemini -> Cerebras fallback).
+    calls.length = 0
+    const r = await db.routeChat({ userId: testerId, task: 'tailor', system: 's', user: 'u', maxTokens: 50 })
+    assert.equal(r.provider, 'gemini')
+    assert.equal(calls[calls.length - 1].auth, `Bearer ${ownerGeminiKey}`)
+    const usage = await db.pgRouterStore.getUsageToday([ownerId], day)
+    assert.equal(usage.find((u) => u.provider === 'gemini')?.requests, 1)
+  } finally {
+    db.setFetchForTests(null)
+    await pool.query('DELETE FROM ai_usage_daily WHERE owner = ANY($1::text[])', [[ownerId, testerId]])
+    await pool.query('DELETE FROM user_ai_keys WHERE user_id = ANY($1::text[])', [[ownerId, testerId]])
+    await pool.query('DELETE FROM autopilot_settings WHERE user_id = ANY($1::text[])', [[ownerId, testerId]])
+    await pool.query('DELETE FROM "user" WHERE id = $1', [ownerId])
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
 })

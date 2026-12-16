@@ -1,5 +1,6 @@
 import { getPool } from './db'
 import crypto from 'crypto'
+import { groqExtras, groqModel } from './groq-model'
 
 const ALGORITHM = 'aes-256-cbc'
 
@@ -106,7 +107,7 @@ export async function getAIClient(userId: string) {
   return {
     type: 'groq' as const,
     client: new Groq({ apiKey }),
-    model: settings.model || 'llama-3.3-70b-versatile',
+    model: groqModel(settings.model),
   }
 }
 
@@ -130,6 +131,7 @@ export async function generateText(userId: string, prompt: string): Promise<stri
     model: ai.model,
     messages: [{ role: 'user', content: prompt }],
     max_tokens: 4096,
+    ...(ai.type === 'groq' ? groqExtras(ai.model) : {}),
   })
   // @ts-ignore
   return completion.choices[0]?.message?.content || ''

@@ -27,6 +27,7 @@ import {
   runForUserWith,
   runTickWith,
   selectNewJobs,
+  emptyDiscoveryStats,
   utcDay,
   type AppRow,
   type AutopilotChatRequest,
@@ -188,6 +189,35 @@ test('selectNewJobs drops known urls, low matches, blocklisted, cooling and acti
   assert.equal(select(jobs, { slots: 1 }).length, 1)
   assert.equal(select(jobs, { slots: 0 }).length, 0)
   assert.equal(select(jobs, { slots: -3 }).length, 0)
+})
+
+test('selectNewJobs reports why listings were left out', () => {
+  const stats = emptyDiscoveryStats(3, 9)
+  const r = select(
+    [
+      job({ company: 'Known', url: 'u-known' }),
+      job({ company: 'Low', url: 'u-low', title: 'Sales Manager', location: 'Paris' }),
+      job({ company: 'Blocked LLC', url: 'u-blocked' }),
+      job({ company: 'Cooling', url: 'u-cool' }),
+      job({ company: 'Active', url: 'u-active' }),
+      job({ company: 'Good1', url: 'u-good1' }),
+      job({ company: 'Good1', url: 'u-good1b', postedAt: '2026-11-01T00:00:00.000Z' }),
+      job({ company: 'Good2', url: 'u-good2' }),
+      job({ company: 'Good3', url: 'u-good3' }),
+    ],
+    {
+      knownUrls: ['u-known'],
+      blocklist: ['blocked'],
+      cooldownCompanies: ['Cooling Inc'],
+      activeCompanies: ['active'],
+      slots: 2,
+      stats,
+    },
+  )
+  assert.equal(r.length, 2)
+  assert.deepEqual(stats, {
+    boards: 3, listings: 9, notMatching: 1, alreadySeen: 1, blocked: 1, cooling: 1, sameCompany: 2, noRoom: 1,
+  })
 })
 
 test('parseFormAnswers tolerates fences and chatter', () => {
@@ -410,7 +440,8 @@ interface HarnessOpts {
   captcha?: boolean
   /** Result after the answer callback returned fills. Default: a dry run. */
   afterFill?: () => Partial<SubmitResult>
-  chat?: (req: AutopilotChatRequest) => Promise<{ text: string; tokens: number }>
+  chat?: (req: AutopilotChatRequest) => Promise<{ text: string; tokens: number; shared?: boolean }>
+  classifyAiError?: (e: unknown) => Deps['classifyAiError'] extends (e: infer _E) => infer R ? R : never
   formAnswer?: string
   env?: Record<string, string | undefined>
   now?: () => Date
@@ -433,7 +464,7 @@ function harness(opts: HarnessOpts = {}, store = new MemStore()): Harness {
       if (req.task === 'form_answer') return { text: opts.formAnswer ?? JSON.stringify([GOOD_ANSWER]), tokens: 5 }
       return { text: TAILOR_REPLY, tokens: 100 }
     },
-    classifyAiError: (e) => (e instanceof FakeQuota ? 'quota' : 'other'),
+    classifyAiError: opts.classifyAiError ?? ((e) => (e instanceof FakeQuota ? 'quota' : 'other')),
     renderPdf: async ({ outputPath }) => {
       h.renders.push(outputPath)
       files.add(outputPath)
@@ -863,6 +894,20 @@ test('an answer naming the company is used but not cached', async () => {
   assert.equal(h.store.cache.get(USER), undefined)
 })
 
+test('a "why this role" answer may name the field from the job post, but not claim it', async () => {
+  // "fintech" is in the job post, not in the resume.
+  const ok = harness({ fields: [...FIELDS_SIMPLE, OPEN_Q], formAnswer: JSON.stringify(['Fintech matters to me, and I want to work on payment reconciliation for retailers.']) })
+  ok.store.rows.push(makeRow({ status: 'tailored', resume_md: RESUME }))
+  await runForUserWith(ok.deps, USER)
+  assert.ok(filledIds(ok.submitCalls[0].reply).includes('why'))
+
+  const claimed = harness({ fields: [...FIELDS_SIMPLE, OPEN_Q], formAnswer: JSON.stringify(['I want this role because I have built Fintech products for 9 years.']) })
+  claimed.store.rows.push(makeRow({ status: 'tailored', resume_md: RESUME }))
+  await runForUserWith(claimed.deps, USER)
+  assert.equal(claimed.store.rows[0].status, 'needs_user')
+  assert.match(claimed.store.rows[0].reason!, /claimed something that is not in your resume: fintech, number 9 years$/)
+})
+
 test('an unsupported claim in a form answer gives needs_user and caches nothing', async () => {
   const h = harness({ fields: [...FIELDS_SIMPLE, OPEN_Q], formAnswer: JSON.stringify(['I led a Rust and Terraform migration that saved 47% of costs.']) })
   h.store.rows.push(makeRow({ status: 'tailored', resume_md: RESUME }))
@@ -905,9 +950,11 @@ test('digest: sent once a day after the hour, empty days send nothing but are ma
   assert.equal(d.email, 'priya@example.com')
   assert.equal(d.name, 'Priya Raman')
   assert.equal(d.day, '2026-12-14')
-  assert.equal(d.needsUser.length, 1)
-  assert.equal(d.needsUser[0].reason, DRY_RUN_REASON)
-  assert.deepEqual(Object.keys(d.needsUser[0]).sort(), ['ats_score', 'company', 'id', 'reason', 'title', 'url'])
+  // A dry run is a test run, never "Needs you".
+  assert.equal(d.needsUser.length, 0)
+  assert.equal(d.testRuns?.length, 1)
+  assert.equal(d.testRuns![0].reason, DRY_RUN_REASON)
+  assert.deepEqual(Object.keys(d.testRuns![0]).sort(), ['ats_score', 'company', 'id', 'reason', 'title', 'url'])
   assert.equal(d.dryRun, true)
   assert.equal(d.capacityLeft, 19)
   assert.equal(h.store.settings.get(USER)!.last_digest_on, '2026-12-14')
@@ -958,4 +1005,27 @@ test('runTickWith isolates a failing user and respects the time budget', async (
   const t2 = await runTickWith(h.deps)
   assert.equal(t2.budgetExhausted, true)
   assert.ok(t2.started < 2)
+})
+
+test('shared daily limit sets tailored_shared and stops cleanly with message', async () => {
+  let calls = 0
+  const msg = "You have used today's free allowance of 1 tailored application on the shared AI services. It resets at 00:00 UTC; add a free AI key to lift the limit."
+  const h = harness({
+    chat: async () => {
+      calls++
+      if (calls === 1) return { text: TAILOR_REPLY, tokens: 50, shared: true }
+      throw new FakeQuota(msg)
+    },
+    classifyAiError: (e) => (e instanceof FakeQuota ? 'user_daily_limit' : 'other'),
+  })
+  h.store.rows.push(makeRow({ company: 'A', status: 'queued', match_score: 95 }))
+  h.store.rows.push(makeRow({ company: 'B', status: 'queued', match_score: 85 }))
+  const r = await runForUserWith(h.deps, USER)
+  assert.equal(r.tailored, 1)
+  assert.equal(r.stopped, 'user_daily_limit')
+  assert.equal(r.stoppedMessage, msg)
+  assert.ok(h.store.rows[0].tailored_at instanceof Date)
+  assert.equal(h.store.rows[0].tailored_shared, true)
+  assert.equal(h.store.rows[1].status, 'queued')
+  assert.equal(h.store.rows[1].tailored_at, undefined)
 })

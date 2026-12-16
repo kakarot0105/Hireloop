@@ -1,12 +1,24 @@
 // Shared server helpers for the /api/autopilot/* routes (Phase 5).
 import { headers } from 'next/headers'
-import { auth } from '@/lib/auth'
 import { getPool } from '@/lib/db'
 import { isDryRunEnv } from '@/lib/autopilot'
 import { DEFAULTS } from '@/lib/autopilot-validate'
 import type { StoredAnswers } from '@/lib/form-fill'
 
-export async function sessionUser(): Promise<{ id: string; name: string; email: string } | null> {
+export type SessionUser = { id: string; name: string; email: string }
+
+let sessionUserOverride: (() => Promise<SessionUser | null> | SessionUser | null) | null = null
+
+/** Tests only: replace sessionUser() for API route tests. Pass null to restore. */
+export function setSessionUserForTests(
+  fn: (() => Promise<SessionUser | null> | SessionUser | null) | null,
+): void {
+  sessionUserOverride = fn
+}
+
+export async function sessionUser(): Promise<SessionUser | null> {
+  if (sessionUserOverride) return await sessionUserOverride()
+  const { auth } = await import('@/lib/auth')
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user?.id) return null
   return { id: session.user.id, name: session.user.name || '', email: session.user.email || '' }

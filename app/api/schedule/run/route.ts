@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { Resend } from 'resend'
+import { secretMatches } from '@/lib/api-input'
 
 function calcNextRun(frequency: string, hour: number): Date {
   const next = new Date()
@@ -52,8 +53,13 @@ async function scrapeLinkedInWithApify(role: string, location: string, apiKey: s
 }
 
 export async function GET(req: NextRequest) {
-  const cronSecret = req.headers.get('x-cron-secret')
-  if (cronSecret !== process.env.CRON_SECRET) {
+  // An unset or empty CRON_SECRET must not let a request with an empty
+  // x-cron-secret header through.
+  const expected = process.env.CRON_SECRET
+  if (!expected) {
+    return NextResponse.json({ error: 'CRON_SECRET is not set on the server; scheduled searches are disabled.' }, { status: 503 })
+  }
+  if (!secretMatches(req.headers.get('x-cron-secret'), expected)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
@@ -117,7 +123,7 @@ export async function GET(req: NextRequest) {
             const email = userRows[0]?.email
             if (email) {
               await resend.emails.send({
-                from: 'Hireloop <noreply@hireloop.app>',
+                from: process.env.HIRELOOP_EMAIL_FROM || 'Hireloop <noreply@hireloop.app>',
                 to: email,
                 subject: `New jobs found for "${sched.role}"`,
                 html: `<p>Your scheduled search for <strong>${sched.role}</strong> found <strong>${newJobIds.length} new job(s)</strong>.</p><p><a href="${process.env.BETTER_AUTH_URL || 'http://localhost:3000'}/applications">View them in your dashboard</a></p>`,

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { getCareerOpsPath, resolvePlaywrightEntry } from "@/lib/career-ops";
+import { getPool } from "@/lib/db";
+import { buildHealthReport } from "@/lib/health";
 
 export const dynamic = "force-dynamic";
 
@@ -11,31 +13,16 @@ export async function GET() {
   const generateScript = path.join(careerOpsPath, "generate-pdf.mjs");
   const playwright = resolvePlaywrightEntry(careerOpsPath);
 
-  const checks = {
-    ok: true,
-    timestamp: new Date().toISOString(),
-    databaseConfigured: Boolean(process.env.DATABASE_URL),
-    authConfigured: Boolean(
-      process.env.BETTER_AUTH_SECRET &&
-        process.env.BETTER_AUTH_SECRET.length >= 32
-    ),
-    groqConfigured: Boolean(process.env.GROQ_API_KEY),
+  const { status, body } = await buildHealthReport({
+    getDb: getPool,
     careerOps: {
-      path: careerOpsPath,
       exists: fs.existsSync(careerOpsPath),
       template: fs.existsSync(templatePath),
       generatePdf: fs.existsSync(generateScript),
       playwright: Boolean(playwright),
     },
-  };
-
-  // Liveness: process is up. career-ops / playwright readiness is informational.
-  return NextResponse.json({
-    ...checks,
-    careerOpsReady:
-      checks.careerOps.exists &&
-      checks.careerOps.template &&
-      checks.careerOps.generatePdf,
-    pdfReady: Boolean(playwright),
   });
+
+  // Liveness + DB readiness: career-ops / playwright readiness is informational.
+  return NextResponse.json(body, { status });
 }

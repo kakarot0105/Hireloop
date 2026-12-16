@@ -11,6 +11,8 @@ import {
   getRemainingFreeEvaluations,
 } from "@/lib/usage";
 import Groq from "groq-sdk";
+import { groqRequest } from "@/lib/groq-model";
+import { aiErrorView } from "@/lib/ai-errors";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -191,12 +193,11 @@ Return ONLY valid JSON with this structure:
       default: { // groq
         const groq = new Groq({ apiKey: aiApiKey });
         const completion = await groq.chat.completions.create({
-          model: userSettings.model || "llama-3.3-70b-versatile",
+          ...groqRequest(userSettings.model, 1024),
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
-          max_tokens: 1024,
           temperature: 0.3,
         });
         const content = completion.choices[0].message.content || "{}";
@@ -258,9 +259,7 @@ Return ONLY valid JSON with this structure:
     });
   } catch (error) {
     console.error("Evaluation error:", error);
-    return NextResponse.json(
-      { error: "Failed to evaluate job", details: error instanceof Error ? error.message : "Unknown error" },
-      { status: 500 }
-    );
+    const view = aiErrorView(error, "Failed to evaluate job");
+    return NextResponse.json({ error: view.message }, { status: view.status });
   }
 }

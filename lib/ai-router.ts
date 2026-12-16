@@ -35,6 +35,8 @@ export interface Source {
   userSupplied: boolean
   /** Per-request time limit for this source; defaults to the router's (60 s). Self-hosted models get longer. */
   timeoutMs?: number
+  /** True when this source belongs to the shared pool (owner keys lent to testers, server key, keyless). */
+  shared?: boolean
 }
 
 export interface UsageRow {
@@ -51,13 +53,36 @@ export interface Candidate {
   tier: Tier
 }
 
+export type QuotaReason =
+  | 'needs_keys'
+  | 'user_daily_limit'
+  | 'site_daily_cap'
+  | 'all_exhausted'
+  | 'busy'
+  | 'key_rejected'
+
+export function sharedLimitMessage(reason: 'user_daily_limit' | 'site_daily_cap', limit: number): string {
+  if (reason === 'user_daily_limit') {
+    return `You have used today's free allowance of ${limit} tailored ${limit === 1 ? 'application' : 'applications'} on the shared AI services. It resets at 00:00 UTC; add a free AI key to lift the limit.`
+  }
+  return `Today's shared free AI allowance across Hireloop (${limit} applications) is full. It resets at 00:00 UTC; add your own free AI key to lift the limit.`
+}
+
 export class QuotaExhaustedError extends Error {
-  reason: 'needs_keys' | 'all_exhausted'
-  constructor(reason: 'needs_keys' | 'all_exhausted', message?: string) {
+  reason: QuotaReason
+  constructor(reason: QuotaReason, message?: string) {
     super(
       message ||
         (reason === 'needs_keys'
           ? 'No AI keys available: add a free API key to keep going.'
+          : reason === 'user_daily_limit'
+          ? "You have used today's free allowance on the shared AI services. It resets at 00:00 UTC; add a free AI key to lift the limit."
+          : reason === 'site_daily_cap'
+          ? "Today's shared free AI allowance across Hireloop is full. It resets at 00:00 UTC; add your own free AI key to lift the limit."
+          : reason === 'busy'
+          ? 'AI services are busy right now; your request stays queued.'
+          : reason === 'key_rejected'
+          ? 'Your AI key was rejected. Check it on the AI keys page.'
           : 'Every AI source is out of quota for now.')
     )
     this.name = 'QuotaExhaustedError'
@@ -118,7 +143,54 @@ export interface UserKey {
   model: string | null
 }
 
-export const FREE_APPLICATIONS = 2
+export interface OwnerPool {
+  ownerId: string
+  keys: UserKey[]
+  geminiOptIn: boolean
+}
+
+export const DEFAULT_SHARED_APPS_PER_DAY = 5
+export const DEFAULT_SHARED_DAILY_CAP = 150
+
+function intEnv(env: Record<string, string | undefined>, name: string, def: number): number {
+  const raw = env[name]
+  if (raw === undefined || raw.trim() === '') return def
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def
+}
+
+export function sharedAppsPerDay(env: Record<string, string | undefined>): number {
+  return intEnv(env, 'HIRELOOP_SHARED_APPS_PER_DAY', DEFAULT_SHARED_APPS_PER_DAY)
+}
+
+export function sharedDailyCap(env: Record<string, string | undefined>): number {
+  return intEnv(env, 'HIRELOOP_SHARED_DAILY_CAP', DEFAULT_SHARED_DAILY_CAP)
+}
+
+export function checkSharedLimit(input: {
+  userSharedToday: number
+  siteSharedToday?: number
+  env: Record<string, string | undefined>
+}): { reason: 'user_daily_limit' | 'site_daily_cap'; limit: number; message: string } | null {
+  const perDay = sharedAppsPerDay(input.env)
+  const siteCap = sharedDailyCap(input.env)
+  const siteUsed = input.siteSharedToday ?? 0
+  if (input.userSharedToday >= perDay) {
+    return {
+      reason: 'user_daily_limit',
+      limit: perDay,
+      message: sharedLimitMessage('user_daily_limit', perDay),
+    }
+  }
+  if (siteUsed >= siteCap) {
+    return {
+      reason: 'site_daily_cap',
+      limit: siteCap,
+      message: sharedLimitMessage('site_daily_cap', siteCap),
+    }
+  }
+  return null
+}
 
 function envId(id: string): string {
   return id.toUpperCase().replace(/[^A-Z0-9]/g, '_')
@@ -210,6 +282,7 @@ function sharedSource(p: ProviderInfo, apiKey: string | null): Source {
     dailyTokens: p.dailyTokens,
     extraBody: p.extraBody ? { ...p.extraBody } : undefined,
     userSupplied: false,
+    shared: true,
   }
 }
 
@@ -221,19 +294,21 @@ function withV1(url: string): string {
 /**
  * The source list for one user, in the order they are tried:
  * OmniRoute (when OMNIROUTE_URL is set), then either the user's own keys or,
- * while they have none and fewer than FREE_APPLICATIONS tailored applications,
- * the shared pool (keyless providers, then the server GROQ_API_KEY), then
- * Ollama (when OLLAMA_URL is set).
+ * while they have none and are within today's per-user and site-wide shared
+ * limits, the shared pool (owner's saved keys, then the server GROQ_API_KEY,
+ * then keyless providers last), then Ollama (when OLLAMA_URL is set).
  */
 export function buildSources(input: {
   providers: ProviderInfo[]
   userId: string
   userKeys: UserKey[]
-  tailoredCount: number
+  userSharedToday: number
+  siteSharedToday?: number
   geminiOptIn: boolean
   env: Record<string, string | undefined>
+  ownerPool?: OwnerPool | null
 }): Source[] {
-  const { userId, userKeys, tailoredCount, geminiOptIn, env } = input
+  const { userId, userKeys, geminiOptIn, env, ownerPool } = input
   const providers = applyEnvOverrides(input.providers, env)
   const out: Source[] = []
 
@@ -250,6 +325,7 @@ export function buildSources(input: {
       dailyTokens: 0,
       userSupplied: false,
       timeoutMs: localTimeoutMs(env),
+      shared: true,
     })
   }
 
@@ -262,15 +338,28 @@ export function buildSources(input: {
     if (s) own.push(s)
   }
 
+  const limitHit = own.length === 0 ? checkSharedLimit(input) : null
   if (own.length > 0) {
     out.push(...own)
-  } else if (tailoredCount < FREE_APPLICATIONS) {
-    if (env.AUTOPILOT_SHARED_KEYLESS?.trim() !== '0') {
-      for (const p of providers) if (p.keyless && p.baseUrl) out.push(sharedSource(p, null))
+  } else if (!limitHit) {
+    if (ownerPool) {
+      for (const p of providers) {
+        if (p.optIn && !ownerPool.geminiOptIn) continue
+        // A custom address typed by the owner is never lent to other users: their
+        // resumes must only go to the named providers listed on the privacy page.
+        if (p.keyFormat === 'custom') continue
+        const key = ownerPool.keys.find((k) => k.provider === p.id)
+        if (!key) continue
+        const s = sourceForKey(p, ownerPool.ownerId, key)
+        if (s) out.push({ ...s, shared: true })
+      }
     }
     const groqKey = env.GROQ_API_KEY?.trim()
     const groq = providers.find((p) => p.id === 'groq')
     if (groqKey && groq) out.push(sharedSource(groq, groqKey))
+    if (env.AUTOPILOT_SHARED_KEYLESS?.trim() !== '0') {
+      for (const p of providers) if (p.keyless && p.baseUrl) out.push(sharedSource(p, null))
+    }
   }
 
   const ollama = env.OLLAMA_URL?.trim()
@@ -286,6 +375,7 @@ export function buildSources(input: {
       dailyTokens: 0,
       userSupplied: false,
       timeoutMs: localTimeoutMs(env),
+      shared: true,
     })
   }
   return out
@@ -330,8 +420,7 @@ export function classifyFailure(
     const retryAfterMs = parseRetryAfter(headers, text)
     if (DAILY_TEXT.test(text)) return { kind: 'daily_quota', retryAfterMs }
     if (MINUTE_TEXT.test(text)) return { kind: 'throttled', retryAfterMs }
-    const header = headers.get('retry-after')
-    if (header !== null && retryAfterMs !== null && retryAfterMs <= 120_000) {
+    if (retryAfterMs !== null && retryAfterMs <= 120_000) {
       return { kind: 'throttled', retryAfterMs }
     }
     // Nothing says it is short-lived: treat as used up for the day.
@@ -354,15 +443,17 @@ function parseIPv4(ip: string): number[] | null {
 }
 
 function privateV4(p: number[]): boolean {
-  const [a, b] = p
+  const [a, b, c] = p
   return (
     a === 0 ||
     a === 10 ||
     a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 IANA special
+    (a === 192 && b === 168) || // 192.168.0.0/16
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 benchmark
     a >= 224 // multicast, reserved, broadcast
   )
 }
@@ -419,6 +510,16 @@ export function isPrivateAddress(ip: string): boolean {
   if ((g[0] & 0xff00) === 0xff00) return true // multicast
   // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible)
   if (g.slice(0, 5).every((n) => n === 0) && (g[5] === 0xffff || g[5] === 0)) {
+    return privateV4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff])
+  }
+  // 2001:0000::/32 Teredo
+  if (g[0] === 0x2001 && g[1] === 0) return true
+  // 2002::/16 6to4 — embedded IPv4 in g[1] and g[2]
+  if (g[0] === 0x2002) {
+    return privateV4([g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff])
+  }
+  // 64:ff9b::/96 and 64:ff9b:1::/48 NAT64 — embedded IPv4 in g[6] and g[7]
+  if (g[0] === 0x0064 && g[1] === 0xff9b && (g[2] === 0 || g[2] === 1)) {
     return privateV4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff])
   }
   return false
@@ -487,6 +588,7 @@ export interface ChatResult {
   provider: string
   model: string
   truncated: boolean
+  shared: boolean
 }
 
 export interface RouterDeps {
@@ -499,6 +601,10 @@ export interface RouterDeps {
   cooldowns?: Map<string, number>
   /** Called with the hostname of user-supplied URLs before each call; reject to block it. */
   checkHost?: (hostname: string) => Promise<void>
+  /** Injectable sleep for testing; defaults to setTimeout-based delay. */
+  sleep?: (ms: number) => Promise<void>
+  /** Set when the shared pool was withheld because a daily allowance or cap was reached. */
+  sharedLimit?: { reason: 'user_daily_limit' | 'site_daily_cap'; message: string } | null
 }
 
 /** YYYY-MM-DD in UTC. */
@@ -537,7 +643,12 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
   const cooldowns = deps.cooldowns ?? new Map<string, number>()
   const { store, sources } = deps
 
-  if (sources.length === 0) throw new QuotaExhaustedError('needs_keys')
+  if (sources.length === 0) {
+    if (deps.sharedLimit) {
+      throw new QuotaExhaustedError(deps.sharedLimit.reason, deps.sharedLimit.message)
+    }
+    throw new QuotaExhaustedError('needs_keys')
+  }
 
   const day = utcDay(now())
   const owners = Array.from(new Set(sources.map((s) => s.owner)))
@@ -546,7 +657,14 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
   if (candidates.length === 0) throw new QuotaExhaustedError('all_exhausted')
 
   let quotaLike = 0
+  let userAuthFails = 0
+  let rateLimitOnly = 0
+  const throttledWaits: (number | null)[] = []
+  const retryQueue: { source: Source; model: string }[] = []
   const failures: string[] = []
+
+  const isShared = (s: Source) => s.shared ?? s.owner === SHARED
+  const labelForError = (s: Source) => (s.shared && s.owner !== SHARED ? 'shared' : s.provider)
 
   for (const { source, model } of candidates) {
     const key = `${source.owner}:${source.provider}`
@@ -554,7 +672,8 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
     if (until !== undefined) {
       if (until > now().getTime()) {
         quotaLike++
-        failures.push(`${source.provider}: cooling down`)
+        rateLimitOnly++
+        failures.push(`${labelForError(source)}: cooling down`)
         continue
       }
       cooldowns.delete(key)
@@ -564,7 +683,7 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
       try {
         await deps.checkHost(new URL(source.baseUrl).hostname.replace(/^\[|\]$/g, ''))
       } catch {
-        failures.push(`${source.provider}: host blocked`)
+        failures.push(`${labelForError(source)}: host blocked`)
         continue
       }
     }
@@ -623,16 +742,17 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
           provider: source.provider,
           model,
           truncated: choice?.finish_reason === 'length',
+          shared: isShared(source),
         }
       }
-      failures.push(`${source.provider}: empty reply`)
+      failures.push(`${labelForError(source)}: empty reply`)
       continue
     }
 
     // Failed request: still counts as one request.
     await quietly(store.recordUsage(source.owner, source.provider, day, 1, 0))
     const { kind, retryAfterMs } = classifyFailure(status, resHeaders, text)
-    failures.push(`${source.provider}: ${kind}${status ? ` ${status}` : ''}`)
+    failures.push(`${labelForError(source)}: ${kind}${status ? ` ${status}` : ''}`)
     if (kind === 'daily_quota' || kind === 'auth') {
       quotaLike++
       await quietly(store.markExhausted(source.owner, source.provider, day))
@@ -641,13 +761,93 @@ export async function routeChatWith(deps: RouterDeps, req: ChatRequest): Promise
           store.noteKeyResult(source.owner, source.provider, false, `Key rejected (HTTP ${status})`)
         )
       }
+      if (kind === 'auth' && !isShared(source)) {
+        userAuthFails++
+      }
     } else if (kind === 'throttled') {
       quotaLike++
+      rateLimitOnly++
       cooldowns.set(key, now().getTime() + (retryAfterMs ?? DEFAULT_COOLDOWN_MS))
+      throttledWaits.push(retryAfterMs)
+      retryQueue.push({ source, model })
     }
   }
 
   const summary = failures.join('; ')
+
+  // All failures were auth rejections on user-owned keys → key_rejected
+  if (userAuthFails > 0 && userAuthFails === quotaLike) {
+    throw new QuotaExhaustedError('key_rejected', `AI key rejected (${summary}).`)
+  }
+
+  // All failures were per-minute rate limits (no daily quota, no auth failures)
+  if (rateLimitOnly > 0 && rateLimitOnly === quotaLike) {
+    if (retryQueue.length > 0) {
+      const shortWait = throttledWaits.reduce<number | null>((min, w) => {
+        if (w === null) return min
+        return min === null ? w : Math.min(min, w)
+      }, null)
+      if (shortWait !== null && shortWait <= 20_000) {
+        const sleepFn = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+        await sleepFn(shortWait)
+        for (const { source: s, model: m } of retryQueue) {
+          const body2 = {
+            model: m,
+            messages: [
+              { role: 'system', content: req.system },
+              { role: 'user', content: req.user },
+            ],
+            max_tokens: req.maxTokens,
+            temperature: 0.2,
+            ...(s.extraBody || {}),
+          }
+          let status2 = 0
+          let text2 = ''
+          try {
+            const res2 = await fetchImpl(chatUrl(s.baseUrl), {
+              method: 'POST',
+              headers: headersFor(s.apiKey),
+              body: JSON.stringify(body2),
+              redirect: 'error',
+              signal: AbortSignal.timeout(s.timeoutMs ?? timeoutMs),
+            })
+            status2 = res2.status
+            text2 = await res2.text()
+          } catch {
+            status2 = 0
+          }
+          if (status2 >= 200 && status2 < 300) {
+            let data2: ChatBody | null = null
+            try { data2 = JSON.parse(text2) as ChatBody } catch {}
+            const choice2 = data2?.choices?.[0]
+            const content2 = typeof choice2?.message?.content === 'string' ? choice2.message.content : ''
+            const reported2 = Number(data2?.usage?.total_tokens)
+            const tokens2 = Number.isFinite(reported2) && reported2 > 0
+              ? Math.round(reported2)
+              : Math.ceil((req.system.length + req.user.length + content2.length) / 4)
+            await quietly(store.recordUsage(s.owner, s.provider, day, 1, tokens2))
+            if (content2.trim()) {
+              if (s.owner !== SHARED && store.noteKeyResult) {
+                await quietly(store.noteKeyResult(s.owner, s.provider, true, null))
+              }
+              return {
+                text: content2,
+                tokens: tokens2,
+                provider: s.provider,
+                model: m,
+                truncated: choice2?.finish_reason === 'length',
+                shared: isShared(s),
+              }
+            }
+            continue
+          }
+          await quietly(store.recordUsage(s.owner, s.provider, day, 1, 0))
+        }
+      }
+    }
+    throw new QuotaExhaustedError('busy', `AI services are busy right now (${summary}).`)
+  }
+
   if (quotaLike > 0) throw new QuotaExhaustedError('all_exhausted', `Every AI source is out of quota for now (${summary}).`)
   throw new AiUnavailableError(`AI providers are unavailable right now (${summary}).`)
 }

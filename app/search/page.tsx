@@ -2,10 +2,24 @@
 
 import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Link from "next/link";
-import { Button, Card, Label, Badge } from "@/components/ui";
+import { Badge, Button, EmptyState, Input, Label, Monogram, Notice, Panel, PageHeader } from "@/components/ui";
+import { Select } from "@/components/autopilot-ui";
 import CareerOpsPanel from "@/components/career-ops-panel";
+import {
+  ACTION,
+  ACTION_ACCENT,
+  ButtonSpinner,
+  ICON,
+  Icon,
+  LINK_BUTTON,
+  ROW_LIST,
+  RowSkeleton,
+  SectionLabel,
+  ToolsDialog,
+  enter,
+} from "@/components/tools-ui";
 
 interface ScrapedJob {
   title: string;
@@ -70,6 +84,8 @@ export default function SearchPage() {
   const [schedHour, setSchedHour] = useState(8);
   const [schedSaving, setSchedSaving] = useState(false);
   const [schedSaved, setSchedSaved] = useState(false);
+
+  const closeSchedule = useCallback(() => setShowSchedule(false), []);
 
   async function handleSearch() {
     if (!role.trim()) return;
@@ -139,195 +155,206 @@ export default function SearchPage() {
     }
   }
 
-  const inputClass =
-    "w-full mt-1 px-3 py-2 rounded-lg bg-ctp-surface0 border border-ctp-surface1 text-ctp-text placeholder:text-ctp-subtext0 focus:outline-none focus:ring-2 focus:ring-ctp-mauve/50 disabled:opacity-50";
+  const idle = !loading && !error && !searched;
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold">Search Jobs</h1>
-        <p className="text-ctp-subtext0 mt-1">
-          Searches 6+ job boards: RemoteOK, Remotive, Jobicy, JSearch, Arbeitnow, FindWork
-        </p>
-        {remainingFree !== null && remainingFree > 0 && (
-          <Badge color="green" className="mt-2">
-            {remainingFree} free search{remainingFree !== 1 ? "es" : ""} remaining
-          </Badge>
-        )}
-        {isFreeTier && remainingFree === 0 && (
-          <Badge color="red" className="mt-2">
-            Free tier exhausted
-          </Badge>
-        )}
-      </div>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <PageHeader
+        className="animate-enter"
+        eyebrow="Job boards"
+        title="Search Jobs"
+        subtitle="Searches 6+ job boards: RemoteOK, Remotive, Jobicy, JSearch, Arbeitnow, FindWork"
+      />
+      {((remainingFree !== null && remainingFree > 0) || (isFreeTier && remainingFree === 0)) && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {remainingFree !== null && remainingFree > 0 && (
+            <Badge color="green">
+              <span className="tabular-nums">{remainingFree}</span> free search{remainingFree !== 1 ? "es" : ""} remaining
+            </Badge>
+          )}
+          {isFreeTier && remainingFree === 0 && <Badge color="red">Free tier exhausted</Badge>}
+        </div>
+      )}
 
       {/* Search Form */}
-      <Card className="mb-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+      <div {...enter(1)} className="animate-enter mt-8">
+        <Panel>
           <div>
-            <Label htmlFor="role">Role *</Label>
-            <input
-              id="role"
-              type="text"
-              placeholder="e.g. Senior Software Engineer"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-              disabled={loading}
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <Label htmlFor="salaryMin">Salary Min (optional)</Label>
-            <input
-              id="salaryMin"
-              type="number"
-              placeholder="e.g. 80000"
-              value={salaryMin}
-              onChange={(e) => setSalaryMin(e.target.value)}
-              disabled={loading}
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <Label htmlFor="jobType">Job Type</Label>
-            <select
-              id="jobType"
-              value={jobType}
-              onChange={(e) => setJobType(e.target.value)}
-              disabled={loading}
-              className={inputClass}
-            >
-              {JOB_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <Label htmlFor="location">Country</Label>
-            <select
-              id="location"
-              value={location}
-              onChange={(e) => setLocation(e.target.value === "Remote / Any" ? "" : e.target.value)}
-              disabled={loading}
-              className={inputClass}
-            >
-              {COUNTRIES.map((c) => (
-                <option key={c} value={c === "Remote / Any" ? "" : c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <Button onClick={handleSearch} disabled={loading || !role.trim()}>
-          {loading ? (
-            <span className="flex items-center gap-2">
-              <span className="w-4 h-4 border-2 border-ctp-base border-t-transparent rounded-full animate-spin" />
-              Searching...
-            </span>
-          ) : (
-            "Search"
-          )}
-        </Button>
-      </Card>
-
-      {/* Error Display */}
-      {error && (
-        <Card className="mb-6 border-ctp-red">
-          <div className="flex items-start gap-3">
-            <span className="text-ctp-red text-xl">⚠️</span>
-            <div className="flex-1">
-              <p className="text-ctp-red font-medium">{error}</p>
-              {errorDetails && (
-                <p className="text-ctp-subtext0 text-sm mt-1">{errorDetails}</p>
-              )}
-              {requiresApiKey && (
-                <div className="mt-3">
-                  <Link href="/settings">
-                    <Button variant="secondary" size="sm">
-                      Go to Settings →
-                    </Button>
-                  </Link>
-                </div>
-              )}
+            <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="role">Role *</Label>
+                <Input
+                  id="role"
+                  type="text"
+                  placeholder="e.g. Senior Software Engineer"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+                  disabled={loading}
+                  className="disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <Label htmlFor="salaryMin">Salary Min (optional)</Label>
+                <Input
+                  id="salaryMin"
+                  type="number"
+                  placeholder="e.g. 80000"
+                  value={salaryMin}
+                  onChange={(e) => setSalaryMin(e.target.value)}
+                  disabled={loading}
+                  className="font-mono tabular-nums disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <Label htmlFor="jobType">Job Type</Label>
+                <Select
+                  id="jobType"
+                  value={jobType}
+                  onChange={(e) => setJobType(e.target.value)}
+                  disabled={loading}
+                  className="disabled:opacity-50"
+                >
+                  {JOB_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="location">Country</Label>
+                <Select
+                  id="location"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value === "Remote / Any" ? "" : e.target.value)}
+                  disabled={loading}
+                  className="disabled:opacity-50"
+                >
+                  {COUNTRIES.map((c) => (
+                    <option key={c} value={c === "Remote / Any" ? "" : c}>
+                      {c}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+            <div className="mt-6 flex flex-col gap-3 border-t border-ctp-surface1 pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-ctp-subtext0">Results are saved to Applications.</p>
+              <Button onClick={handleSearch} disabled={loading || !role.trim()} className="w-full sm:w-auto sm:min-w-[140px]">
+                {loading ? <ButtonSpinner /> : <Icon d={ICON.search} />}
+                {loading ? "Searching..." : "Search"}
+              </Button>
             </div>
           </div>
-        </Card>
-      )}
+        </Panel>
+      </div>
 
-      {/* Results */}
-      {searched && jobs.length === 0 && !error && (
-        <p className="text-ctp-subtext0 text-center py-12">
-          No jobs found. Try different keywords or location.
-        </p>
-      )}
-
-      {searched && jobs.length > 0 && (
-        <div className="mb-4 flex items-center justify-between">
-          <p className="text-sm text-ctp-subtext0">
-            Found {jobs.length} job{jobs.length !== 1 ? "s" : ""}
-          </p>
-          {session && (
-            <Button variant="secondary" size="sm" onClick={() => setShowSchedule(true)}>
-              Schedule this search
-            </Button>
-          )}
-        </div>
-      )}
-
-      <div className="space-y-3">
-        {jobs.map((job, i) => (
-          <Card key={i} className="flex items-start justify-between gap-4 !p-4">
-            <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-ctp-text">{job.title}</h3>
-              <p className="text-sm text-ctp-subtext1 mt-0.5">
-                {job.company}
-                {job.location && (
-                  <span className="text-ctp-subtext0"> · {job.location}</span>
-                )}
-                {job.salary && (
-                  <span className="text-ctp-green"> · {job.salary}</span>
-                )}
+      <div {...enter(2)} className="animate-enter mt-6 space-y-4">
+        {/* Error Display */}
+        {error && (
+          <Notice tone="error" title={error}>
+            {errorDetails && (
+              <p className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ctp-subtext1">
+                {errorDetails}
               </p>
-              {job.description && (
-                <p className="text-xs text-ctp-subtext0 mt-1 line-clamp-2">
-                  {job.description}
-                </p>
+            )}
+            {requiresApiKey && (
+              <Link href="/settings" className={`${LINK_BUTTON} mt-3`}>
+                <Icon d={ICON.key} />
+                Go to Settings
+                <Icon d={ICON.arrow} />
+              </Link>
+            )}
+          </Notice>
+        )}
+
+        {loading && <RowSkeleton rows={3} label="Searching job boards" />}
+
+        {idle && (
+          <EmptyState
+            icon={<Icon d={ICON.search} className="h-6 w-6" />}
+            title="Results show up here"
+            description="Enter a role and press Search. Each job you find can be evaluated or sent to career-ops."
+          />
+        )}
+
+        {/* Results */}
+        {searched && jobs.length === 0 && !error && (
+          <EmptyState
+            icon={<Icon d={ICON.search} className="h-6 w-6" />}
+            title="No matches"
+            description="No jobs found. Try different keywords or location."
+          />
+        )}
+
+        {searched && jobs.length > 0 && (
+          <section aria-labelledby="results-label">
+            <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <SectionLabel id="results-label" className="flex-1">
+                Found <span className="tabular-nums">{jobs.length}</span> job{jobs.length !== 1 ? "s" : ""}
+              </SectionLabel>
+              {session && (
+                <button type="button" className={ACTION} onClick={() => setShowSchedule(true)}>
+                  <Icon d={ICON.calendar} className="h-3.5 w-3.5" />
+                  Schedule this search
+                </button>
               )}
             </div>
-            <div className="flex gap-2 shrink-0">
-              <a
-                href={job.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm text-ctp-mauve hover:underline"
-              >
-                View
-              </a>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)
-                }
-              >
-                Evaluate
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setCareerOpsJob({ url: job.url, company: job.company, title: job.title });
-                  setShowCareerOps(true);
-                }}
-              >
-                ⚡ career-ops
-              </Button>
-            </div>
-          </Card>
-        ))}
+            <ul className={ROW_LIST}>
+              {jobs.map((job, i) => (
+                <li key={i} className="px-4 py-4 transition-colors duration-150 hover:bg-ctp-base/60 sm:px-5 sm:py-5">
+                  <div className="flex items-start gap-3 sm:gap-4">
+                    <Monogram name={job.company} />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-medium text-ctp-text break-words">{job.title}</h3>
+                      <p className="mt-0.5 text-sm text-ctp-subtext0 break-words">
+                        <span className="text-ctp-subtext1">{job.company}</span>
+                        {job.location && <> · {job.location}</>}
+                        {job.salary && <span className="text-ctp-green"> · {job.salary}</span>}
+                      </p>
+                      {job.description && (
+                        <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-ctp-subtext0 break-words">
+                          {job.description}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 sm:pl-14">
+                    <a
+                      href={job.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                    >
+                      <Icon d={ICON.external} className="h-3.5 w-3.5" />
+                      View
+                    </a>
+                    <button
+                      type="button"
+                      className={`${ACTION} flex-1 sm:flex-none`}
+                      onClick={() => router.push(`/evaluate?url=${encodeURIComponent(job.url)}`)}
+                    >
+                      <Icon d={ICON.gauge} className="h-3.5 w-3.5" />
+                      Evaluate
+                    </button>
+                    <button
+                      type="button"
+                      className={`${ACTION_ACCENT} w-full sm:w-auto`}
+                      onClick={() => {
+                        setCareerOpsJob({ url: job.url, company: job.company, title: job.title });
+                        setShowCareerOps(true);
+                      }}
+                    >
+                      <Icon d={ICON.bolt} className="h-3.5 w-3.5" />
+                      career-ops
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
 
       {/* Career-Ops Panel */}
@@ -339,53 +366,56 @@ export default function SearchPage() {
 
       {/* Schedule Modal */}
       {showSchedule && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-ctp-surface0 border border-ctp-surface1 rounded-xl p-6 w-full max-w-md mx-4">
-            <h2 className="text-lg font-bold mb-4">Schedule this search</h2>
-            <p className="text-sm text-ctp-subtext0 mb-4">
-              Automatically run &quot;{role}&quot; search on a schedule.
-            </p>
-            <div className="space-y-4">
-              <div>
-                <Label>Frequency</Label>
-                <select
-                  value={schedFrequency}
-                  onChange={(e) => setSchedFrequency(e.target.value)}
-                  className={inputClass + " mt-1"}
-                >
-                  {FREQUENCIES.map((f) => (
-                    <option key={f}>{f}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label>Hour (0–23)</Label>
-                <input
-                  type="number"
-                  min={0}
-                  max={23}
-                  value={schedHour}
-                  onChange={(e) => setSchedHour(parseInt(e.target.value) || 0)}
-                  className={inputClass + " mt-1"}
-                />
-              </div>
+        <ToolsDialog
+          label="Schedule this search"
+          onClose={closeSchedule}
+          size="md"
+          header={
+            <div>
+              <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-ctp-mauve">Schedule</p>
+              <h2 className="font-display text-lg font-semibold tracking-tight text-ctp-text">Schedule this search</h2>
             </div>
-            <div className="flex gap-3 mt-6">
-              <Button
-                onClick={handleSaveSchedule}
-                disabled={schedSaving || schedSaved}
+          }
+        >
+          <p className="text-sm text-ctp-subtext0 break-words">
+            Automatically run &quot;{role}&quot; search on a schedule.
+          </p>
+          <div className="mt-5 space-y-4">
+            <div>
+              <Label htmlFor="sched-frequency">Frequency</Label>
+              <Select
+                id="sched-frequency"
+                value={schedFrequency}
+                onChange={(e) => setSchedFrequency(e.target.value)}
               >
-                {schedSaved ? "Saved!" : schedSaving ? "Saving..." : "Save Schedule"}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => setShowSchedule(false)}
-              >
-                Cancel
-              </Button>
+                {FREQUENCIES.map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="sched-hour">Hour (0–23)</Label>
+              <Input
+                id="sched-hour"
+                type="number"
+                min={0}
+                max={23}
+                value={schedHour}
+                onChange={(e) => setSchedHour(parseInt(e.target.value) || 0)}
+                className="font-mono tabular-nums"
+              />
             </div>
           </div>
-        </div>
+          <div className="mt-6 flex flex-col-reverse gap-2 border-t border-ctp-surface1 pt-5 sm:flex-row sm:justify-end">
+            <Button variant="ghost" onClick={() => setShowSchedule(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveSchedule} disabled={schedSaving || schedSaved}>
+              {schedSaving ? <ButtonSpinner /> : schedSaved ? <Icon d={ICON.check} /> : null}
+              {schedSaved ? "Saved!" : schedSaving ? "Saving..." : "Save Schedule"}
+            </Button>
+          </div>
+        </ToolsDialog>
       )}
     </div>
   );

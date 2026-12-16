@@ -40,7 +40,7 @@ const MUTED = '#5c5f77'
 const RULE = '#dce0e8'
 
 interface Group {
-  key: 'applied' | 'needs-you' | 'skipped'
+  key: 'applied' | 'needs-you' | 'test-runs' | 'skipped'
   title: string
   empty: string
   accent: string
@@ -88,6 +88,7 @@ export function renderDigest(data: DigestData): RenderedDigest {
   const applied = Array.isArray(data.applied) ? data.applied : []
   const needsUser = Array.isArray(data.needsUser) ? data.needsUser : []
   const skipped = Array.isArray(data.skipped) ? data.skipped : []
+  const testRuns = Array.isArray(data.testRuns) ? data.testRuns : []
   const appUrl = String(data.appUrl || '').replace(/\/+$/, '')
   const dashboard = safeHref(`${appUrl}/autopilot`)
   const day = String(data.day || '')
@@ -97,11 +98,15 @@ export function renderDigest(data: DigestData): RenderedDigest {
     plural(needsUser.length, 'needs you', 'need you'),
     `${skipped.length} skipped`,
   ]
+  if (testRuns.length) parts.splice(2, 0, plural(testRuns.length, 'test run', 'test runs'))
   const subject = `Hireloop ${day}${data.dryRun ? ' (dry run)' : ''}: ${parts.join(', ')}`.replace(/[\r\n]+/g, ' ')
 
   const groups: Group[] = [
     { key: 'applied', title: 'Applied', empty: 'Nothing was sent today.', accent: '#40a02b', rows: applied },
     { key: 'needs-you', title: 'Needs you', empty: 'Nothing is waiting on you.', accent: '#df8e1d', rows: needsUser },
+    ...(testRuns.length
+      ? [{ key: 'test-runs' as const, title: 'Test runs (filled, not submitted)', empty: '', accent: '#7287fd', rows: testRuns }]
+      : []),
     { key: 'skipped', title: 'Skipped', empty: 'Nothing was skipped.', accent: '#8c8fa1', rows: skipped },
   ]
 

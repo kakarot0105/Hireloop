@@ -1,7 +1,9 @@
 // Input checks for the Autopilot routes (settings, activity, file, keys).
 // Pure: plain Node can load it (node --experimental-strip-types). Node
 // built-ins only, `import type` from project files, erasable TypeScript only.
-import path from 'node:path'
+// 'path' rather than 'node:path' so the onboarding page can import the answer
+// checks; Next bundles a browser version of 'path' for it.
+import path from 'path'
 import type { StoredAnswers } from './form-fill'
 
 export const LIMITS = {
@@ -21,7 +23,7 @@ export const LIMITS = {
   seniorityItem: 40,
 }
 
-export const DEFAULTS = { dailyCap: 20, minAts: 80, minMatch: 60 }
+export const DEFAULTS = { dailyCap: 20, minAts: 60, minMatch: 60 }
 
 /** Integer clamped to [min, max]; anything not a finite number gives def. */
 export function clampInt(v: unknown, min: number, max: number, def: number): number {
@@ -78,7 +80,7 @@ export function sanitizeAnswers(raw: unknown): StoredAnswers {
   }
   for (const k of URL_KEYS) {
     const s = clean(src[k], LIMITS.answerUrl)
-    if (s) out[k] = s
+    if (s) out[k] = withHttps(s)
   }
   const email = clean(src.email, LIMITS.email)
   if (email) out.email = email
@@ -100,6 +102,51 @@ export function sanitizeAnswers(raw: unknown): StoredAnswers {
       n++
     }
     if (n) out.custom = c
+  }
+  return out
+}
+
+/** "linkedin.com/in/ada" -> "https://linkedin.com/in/ada"; anything with a scheme is left as typed. */
+export function withHttps(s: string): string {
+  return /^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`
+}
+
+function isHttpUrl(s: string): boolean {
+  try {
+    const u = new URL(s)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.includes('.') && !u.username && !u.password
+  } catch {
+    return false
+  }
+}
+
+const URL_LABELS: Record<(typeof URL_KEYS)[number], string> = { linkedin: 'LinkedIn', github: 'GitHub', website: 'Website' }
+
+export type AnswerField = 'email' | 'phone' | (typeof URL_KEYS)[number]
+
+/**
+ * Format checks on sanitized answers. Empty fields are fine. Each message
+ * names the field, for the settings API's 400 reply and the onboarding form.
+ */
+export function answerErrors(a: StoredAnswers): { field: AnswerField; message: string }[] {
+  const out: { field: AnswerField; message: string }[] = []
+  if (a.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email)) {
+    out.push({ field: 'email', message: 'Email: enter an address like name@example.com.' })
+  }
+  if (a.phone) {
+    const digits = a.phone.replace(/\D/g, '').length
+    if (!/^[0-9 +\-().]+$/.test(a.phone) || digits < 7 || digits > 20) {
+      out.push({
+        field: 'phone',
+        message: 'Phone: use only digits, spaces and + - ( ) . with 7 to 20 digits.',
+      })
+    }
+  }
+  for (const k of URL_KEYS) {
+    const v = a[k]
+    if (v && !isHttpUrl(v)) {
+      out.push({ field: k, message: `${URL_LABELS[k]}: enter a web address that starts with https:// or http://.` })
+    }
   }
   return out
 }
@@ -131,7 +178,11 @@ export function parseSettingsInput(body: unknown): { ok: true; value: SettingsIn
   if ('excludeSeniority' in b) {
     v.excludeSeniority = stringList(b.excludeSeniority, { max: LIMITS.seniorityMax, itemMax: LIMITS.seniorityItem, commas: true })
   }
-  if ('answers' in b) v.answers = sanitizeAnswers(b.answers)
+  if ('answers' in b) {
+    v.answers = sanitizeAnswers(b.answers)
+    const bad = answerErrors(v.answers)
+    if (bad.length) return { ok: false, error: bad[0].message }
+  }
   for (const k of ['remoteOk', 'enabled', 'consent', 'onboarded'] as const) {
     if (!(k in b)) continue
     if (typeof b[k] !== 'boolean') return { ok: false, error: `${k} must be true or false.` }

@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getPool } from "@/lib/db";
 import { encryptKey } from "@/lib/ai";
+import { readJsonObject } from "@/lib/api-input";
 
 const encrypt = encryptKey;
 
@@ -38,7 +39,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json();
+  const body = await readJsonObject(req);
+  if (!body) {
+    return NextResponse.json({ error: "Send a JSON object" }, { status: 400 });
+  }
   // Accept canonical names and legacy aliases from older clients
   const aiProvider = body.aiProvider ?? body.provider;
   const aiModel = body.aiModel ?? body.model;
@@ -61,21 +65,25 @@ export async function POST(req: NextRequest) {
     columns.push("ai_model");
     values.push(aiModel);
   }
-  if (aiApiKey) {
+  if (body.clearAiApiKey === true) {
+    // Removes the saved key; the free tier is used again.
     columns.push("ai_api_key_encrypted");
-    values.push(encrypt(aiApiKey));
+    values.push(null);
+  } else if (typeof aiApiKey === "string" && aiApiKey.trim()) {
+    columns.push("ai_api_key_encrypted");
+    values.push(encrypt(aiApiKey.trim()));
   }
-  if (firecrawlApiKey) {
+  if (typeof firecrawlApiKey === "string" && firecrawlApiKey.trim()) {
     columns.push("firecrawl_api_key_encrypted");
-    values.push(encrypt(firecrawlApiKey));
+    values.push(encrypt(firecrawlApiKey.trim()));
   }
-  if (apifyApiKey) {
+  if (typeof apifyApiKey === "string" && apifyApiKey.trim()) {
     columns.push("apify_api_key_encrypted");
-    values.push(encrypt(apifyApiKey));
+    values.push(encrypt(apifyApiKey.trim()));
   }
-  if (anthropicApiKey) {
+  if (typeof anthropicApiKey === "string" && anthropicApiKey.trim()) {
     columns.push("anthropic_api_key_encrypted");
-    values.push(encrypt(anthropicApiKey));
+    values.push(encrypt(anthropicApiKey.trim()));
   }
   if (emailNotifications !== undefined) {
     columns.push("email_notifications");

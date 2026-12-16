@@ -220,6 +220,12 @@ test('matchScore: thresholds against the default min_match of 60', () => {
   assert.ok(matchScore({ title: 'Team Lead, Data Engineering', location: 'San Francisco Bay Area' }, prefs) < 60)
 })
 
+test('matchScore: an excluded word in the target role itself does not exclude it', () => {
+  const prefs: MatchPrefs = { targetRole: 'Marketing Manager', locations: ['New York'], remoteOk: false, excludeSeniority: ['Manager', 'Senior'] }
+  assert.ok(matchScore({ title: 'Marketing Manager', location: 'New York, NY' }, prefs) >= 60)
+  assert.ok(matchScore({ title: 'Senior Marketing Manager', location: 'New York, NY' }, prefs) < 60)
+})
+
 test('matchScore is an integer from 0 to 100 and tolerates odd prefs', () => {
   const odd = { targetRole: undefined, locations: null, remoteOk: false, excludeSeniority: undefined } as unknown as MatchPrefs
   const s = matchScore({ title: 'Anything', location: 'Anywhere' }, odd)

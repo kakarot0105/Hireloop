@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
 import { headers } from 'next/headers'
 import { getPool } from '@/lib/db'
+import { MAX_RESUME_CHARS, MAX_UPLOAD_BYTES, extractResumeText } from '@/lib/resume-text'
 
 export async function GET(req: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -34,35 +35,30 @@ export async function POST(req: NextRequest) {
     if (!session?.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const formData = await req.formData()
+    const formData = await req.formData().catch(() => null)
+    if (!formData) {
+      return NextResponse.json({ error: 'Invalid upload' }, { status: 400 })
+    }
     const file = formData.get('file') as File | null
 
     if (!file) {
       return NextResponse.json({ error: 'Missing file' }, { status: 400 })
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer())
-    const filename = file.name.toLowerCase()
-    let text = ''
-
-    if (filename.endsWith('.txt') || filename.endsWith('.md')) {
-      text = buffer.toString('utf8')
-    } else if (filename.endsWith('.pdf')) {
-      // @ts-ignore
-      const pdfParse = (await import('pdf-parse')).default
-      const data = await pdfParse(buffer)
-      text = data.text
-    } else if (filename.endsWith('.docx')) {
-      const mammoth = await import('mammoth')
-      const result = await mammoth.extractRawText({ buffer })
-      text = result.value
-    } else {
-      return NextResponse.json({ error: 'Unsupported file type. Use PDF, DOCX, or TXT.' }, { status: 400 })
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: 'That file is too big. Upload a resume under 5 MB.' }, { status: 400 })
     }
-
-    text = text.trim()
-    if (!text) {
-      return NextResponse.json({ error: 'Could not extract text from file' }, { status: 400 })
+    const buffer = Buffer.from(await file.arrayBuffer())
+    const read = await extractResumeText(file.name, buffer)
+    if ('error' in read) {
+      return NextResponse.json({ error: read.error }, { status: 400 })
+    }
+    const text = read.text
+    if (text.length > MAX_RESUME_CHARS) {
+      return NextResponse.json(
+        { error: `That resume is very long (${text.length.toLocaleString('en-US')} characters). Upload one under ${MAX_RESUME_CHARS.toLocaleString('en-US')} characters.` },
+        { status: 400 },
+      )
     }
 
     await pool.query(
@@ -78,7 +74,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object') {
+    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
+  }
   // Accept camelCase (UI) and snake_case aliases
   const resumeText = body.resumeText ?? body.resume_text ?? body.resume ?? ''
   const targetRole = body.targetRole ?? body.target_role ?? ''

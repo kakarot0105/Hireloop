@@ -40,6 +40,8 @@ export interface AppRow {
   applied_at: Date | null
   attempted_at: Date | null
   dry_run: boolean
+  tailored_at?: Date | null
+  tailored_shared?: boolean
 }
 
 export type RowPatch = Partial<
@@ -47,6 +49,7 @@ export type RowPatch = Partial<
     AppRow,
     | 'status' | 'reason' | 'ats_score' | 'tries' | 'resume_md' | 'cover_note' | 'pdf_path'
     | 'screenshot_path' | 'tokens_used' | 'applied_at' | 'attempted_at' | 'dry_run'
+    | 'tailored_at' | 'tailored_shared'
   >
 >
 
@@ -114,7 +117,15 @@ export interface Store {
   listEnabledUserIds(): Promise<string[]>
 }
 
-export type AiErrorKind = 'quota' | 'needs_keys' | 'unavailable' | 'other'
+export type AiErrorKind =
+  | 'quota'
+  | 'needs_keys'
+  | 'user_daily_limit'
+  | 'site_daily_cap'
+  | 'unavailable'
+  | 'busy'
+  | 'key_rejected'
+  | 'other'
 
 export interface AutopilotChatRequest {
   task: 'tailor' | 'rewrite' | 'form_answer'
@@ -140,6 +151,8 @@ export interface DigestData {
   applied: DigestRow[]
   needsUser: DigestRow[]
   skipped: DigestRow[]
+  /** Dry-run attempts: forms filled to check them, nothing submitted. */
+  testRuns?: DigestRow[]
   queuedCount: number
   capacityLeft: number
   dryRun: boolean
@@ -154,7 +167,7 @@ export interface Deps {
   matchScore: (job: Pick<NormalizedJob, 'title' | 'location'>, prefs: MatchPrefs) => number
   ats: TailorDeps['ats'] & { achievableScore: (baseResume: string, jobText: string) => number }
   tailor: (deps: TailorDeps, input: TailorInput) => Promise<TailorResult>
-  chat: (userId: string, req: AutopilotChatRequest) => Promise<{ text: string; tokens: number }>
+  chat: (userId: string, req: AutopilotChatRequest) => Promise<{ text: string; tokens: number; shared?: boolean }>
   classifyAiError: (e: unknown) => AiErrorKind
   renderPdf: (input: { resumeMd: string; name: string; outputPath: string }) => Promise<string>
   /** runAutoSubmit with the script path bound. */
@@ -177,6 +190,8 @@ export interface RunSummary {
   reason: SkipReason | null
   discovered: number
   boardErrors: number
+  /** What discovery looked at and why listings were left out. */
+  checked?: DiscoveryStats
   processed: number
   tailored: number
   applied: number
@@ -184,7 +199,8 @@ export interface RunSummary {
   needsUser: number
   skipped: number
   failed: number
-  stopped: 'quota' | 'needs_keys' | 'unavailable' | null
+  stopped: 'quota' | 'needs_keys' | 'user_daily_limit' | 'site_daily_cap' | 'unavailable' | 'busy' | 'key_rejected' | null
+  stoppedMessage?: string
   usedToday: number
   remaining: number
   digest: 'not_due' | 'empty' | 'sent' | 'failed'
@@ -312,6 +328,27 @@ export function checkApplyUrl(url: string, opts: { production: boolean; extraHos
   return { ok: true, url: u, host, loopback: false }
 }
 
+/** Why listings found on the boards were not queued. */
+export interface DiscoveryStats {
+  boards: number
+  listings: number
+  /** Title, location or seniority did not fit (match score below the minimum). */
+  notMatching: number
+  /** Already in the list from an earlier run. */
+  alreadySeen: number
+  blocked: number
+  /** Applied to that company in the last 30 days. */
+  cooling: number
+  /** Another job at the same company was queued instead. */
+  sameCompany: number
+  /** The queue was full. */
+  noRoom: number
+}
+
+export function emptyDiscoveryStats(boards = 0, listings = 0): DiscoveryStats {
+  return { boards, listings, notMatching: 0, alreadySeen: 0, blocked: 0, cooling: 0, sameCompany: 0, noRoom: 0 }
+}
+
 export interface SelectInput {
   jobs: NormalizedJob[]
   prefs: MatchPrefs
@@ -325,6 +362,8 @@ export interface SelectInput {
   knownUrls: string[]
   /** How many rows may still be queued. */
   slots: number
+  /** Filled in with why listings were left out, when given. */
+  stats?: DiscoveryStats
 }
 
 function postedMs(job: NormalizedJob): number {
@@ -338,18 +377,41 @@ export function selectNewJobs(input: SelectInput): { job: NormalizedJob; score: 
   const cooling = new Set((input.cooldownCompanies || []).map(normalizeCompany))
   const active = new Set((input.activeCompanies || []).map(normalizeCompany))
   const known = new Set(input.knownUrls || [])
+  const stats = input.stats
   const best = new Map<string, { job: NormalizedJob; score: number }>()
   for (const job of input.jobs || []) {
     if (!job || !job.url) continue
     const key = normalizeCompany(job.company)
-    if (!key || blocked.has(key) || cooling.has(key) || active.has(key) || known.has(job.url)) continue
+    if (!key) continue
+    if (known.has(job.url)) {
+      if (stats) stats.alreadySeen++
+      continue
+    }
+    if (blocked.has(key)) {
+      if (stats) stats.blocked++
+      continue
+    }
+    if (cooling.has(key)) {
+      if (stats) stats.cooling++
+      continue
+    }
+    if (active.has(key)) {
+      if (stats) stats.sameCompany++
+      continue
+    }
     const score = input.matchScore(job, input.prefs)
-    if (!(score >= input.minMatch)) continue
+    if (!(score >= input.minMatch)) {
+      if (stats) stats.notMatching++
+      continue
+    }
     const cur = best.get(key)
     if (!cur || better({ job, score }, cur)) best.set(key, { job, score })
+    if (cur && stats) stats.sameCompany++
   }
   const slots = Math.max(0, Math.floor(input.slots))
-  return Array.from(best.values()).sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0)).slice(0, slots)
+  const ranked = Array.from(best.values()).sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0))
+  if (stats) stats.noRoom += Math.max(0, ranked.length - slots)
+  return ranked.slice(0, slots)
 }
 
 function better(a: { job: NormalizedJob; score: number }, b: { job: NormalizedJob; score: number }): boolean {
@@ -519,6 +581,8 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
           summary.boardErrors = errors.length
           for (const e of errors) log(`autopilot: board ${e.board.ats}:${e.board.token} failed: ${e.error}`)
           const known = await store.knownUrls(userId, jobs.map((j) => j.url).filter(Boolean))
+          const stats = emptyDiscoveryStats(boards.length, jobs.length)
+          summary.checked = stats
           const picked = selectNewJobs({
             jobs,
             prefs: {
@@ -534,6 +598,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
             activeCompanies: await store.activeCompanies(userId),
             knownUrls: known,
             slots: queueMax - activeCount,
+            stats,
           })
           if (picked.length) {
             summary.discovered = await store.insertQueued(
@@ -598,6 +663,8 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
 
     const jobText = String(row.description || '')
 
+    let tailoredNow = false
+    let tailoredShared = false
     if (row.status === 'queued') {
       const achievable = deps.ats.achievableScore(baseResume, jobText)
       if (achievable < settings.min_ats) {
@@ -608,7 +675,11 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
       try {
         res = await deps.tailor(
           {
-            chat: (req) => deps.chat(userId, req),
+            chat: async (req) => {
+              const out = await deps.chat(userId, req)
+              if (out.shared) tailoredShared = true
+              return out
+            },
             ats: deps.ats,
             onProgress: async (p) => {
               await update(row, {
@@ -630,6 +701,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
         const kind = deps.classifyAiError(e)
         if (kind !== 'other') {
           summary.stopped = kind
+          if (e instanceof Error && e.message) summary.stoppedMessage = e.message
           summary.processed--
           break
         }
@@ -647,143 +719,161 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
         ats_score: res.ats_score, tries: res.tries, tokens_used: res.tokens_used,
       })
       summary.tailored++
+      tailoredNow = true
     }
 
-    // ---- tailored: PDF, host check, submit ----
-    if (!String(row.resume_md || '').trim()) {
-      await finish(row, 'failed', 'The tailored resume is missing')
-      continue
-    }
-    let paths: { pdfPath: string; screenshotPath: string }
     try {
-      paths = deps.pathsFor(row)
-    } catch (e) {
-      await finish(row, 'failed', `Could not prepare files: ${shortError(e)}`)
-      continue
-    }
-    let pdfPath = row.pdf_path
-    if (!pdfPath || !(await deps.fileExists(pdfPath))) {
+      // ---- tailored: PDF, host check, submit ----
+      if (!String(row.resume_md || '').trim()) {
+        await finish(row, 'failed', 'The tailored resume is missing')
+        continue
+      }
+      let paths: { pdfPath: string; screenshotPath: string }
       try {
-        pdfPath = await deps.renderPdf({ resumeMd: String(row.resume_md), name, outputPath: paths.pdfPath })
-        await update(row, { pdf_path: pdfPath })
+        paths = deps.pathsFor(row)
       } catch (e) {
-        await finish(row, 'failed', `Could not render the resume PDF: ${shortError(e)}`)
+        await finish(row, 'failed', `Could not prepare files: ${shortError(e)}`)
         continue
       }
-    }
-
-    const applyUrl = row.apply_url || row.url
-    const check = checkApplyUrl(applyUrl, { production, extraHosts })
-    if (!check.ok) {
-      await finish(row, 'needs_user', check.reason)
-      continue
-    }
-    if (deps.checkApplyHost) {
-      const refused = await deps.checkApplyHost(check.host, { production })
-      if (refused) {
-        await finish(row, 'needs_user', refused)
-        continue
-      }
-    }
-    const allowHosts = check.loopback ? Array.from(new Set(['127.0.0.1', 'localhost', check.host])) : null
-
-    let aiStop: RunSummary['stopped'] = null
-    const coverNote = String(row.cover_note || '')
-    const result = await deps.submit({
-      applyUrl,
-      pdfPath: String(pdfPath),
-      screenshotPath: paths.screenshotPath,
-      dryRun: dryRunEnv,
-      allowHosts,
-      answer: async (fields, ctx) => {
-        if (ctx.captcha) return { needsUser: 'captcha' }
-        const hashes = fields.map((f) => deps.questionHash(f.label || f.name))
-        const cached = await store.getCachedAnswers(userId, hashes)
-        const plan = deps.planAnswers(fields, answers, coverNote, cached)
-        if (plan.blockers.length) {
-          return { needsUser: `Needs your answer: ${plan.blockers.map((b) => b.label).join(', ')}` }
-        }
-        if (!plan.open.length) return { fills: plan.fills }
-
-        const questions = plan.open.map(fieldLabel)
-        const prompt = buildFormAnswerPrompt({ resume: baseResume, jobTitle: row.title, company: row.company, questions })
-        let reply: { text: string; tokens: number }
+      let pdfPath = row.pdf_path
+      if (!pdfPath || !(await deps.fileExists(pdfPath))) {
         try {
-          reply = await deps.chat(userId, {
-            task: 'form_answer',
-            system: prompt.system,
-            user: prompt.user,
-            maxTokens: Math.min(2000, 100 + 250 * questions.length),
-          })
+          pdfPath = await deps.renderPdf({ resumeMd: String(row.resume_md), name, outputPath: paths.pdfPath })
+          await update(row, { pdf_path: pdfPath })
         } catch (e) {
-          const kind = deps.classifyAiError(e)
-          if (kind !== 'other') {
-            aiStop = kind
-            return { needsUser: 'AI is unavailable right now' }
-          }
-          return { needsUser: `Could not draft answers to open questions: ${shortError(e)}` }
+          await finish(row, 'failed', `Could not render the resume PDF: ${shortError(e)}`)
+          continue
         }
-        const drafted = parseFormAnswers(reply.text, questions.length)
-        const findings: string[] = []
-        for (const a of drafted) {
-          if (!a.trim() || /\bUNKNOWN\b/.test(a)) continue
-          for (const f of deps.ats.findUnsupportedClaims(a, baseResume, jobText, { jobTitle: row.title, company: row.company }).concat(deps.ats.findUnsupportedNumbers(a, baseResume))) {
-            if (!findings.includes(f)) findings.push(f)
-          }
-        }
-        if (findings.length) {
-          return { needsUser: `An answer would have claimed something that is not in your resume: ${findings.join(', ')}` }
-        }
-        const missing: string[] = []
-        const toCache: { hash: string; question: string; answer: string }[] = []
-        const fills = plan.fills.slice()
-        plan.open.forEach((field, i) => {
-          const a = drafted[i]
-          if (!a.trim() || /\bUNKNOWN\b/.test(a)) {
-            missing.push(questions[i])
-            return
-          }
-          fills.push({ id: field.id, value: a })
-          if (!mentionsCompany(a, row.company)) {
-            const q = field.label || field.name
-            toCache.push({ hash: deps.questionHash(q), question: q, answer: a })
-          }
-        })
-        if (toCache.length) await store.saveCachedAnswers(userId, toCache)
-        if (missing.length) return { needsUser: `Needs your answer: ${missing.join(', ')}` }
-        return { fills }
-      },
-    })
+      }
 
-    if (aiStop) {
-      // Nothing was submitted: leave the row tailored, with no attempt recorded.
-      summary.stopped = aiStop
-      summary.processed--
-      break
-    }
+      const applyUrl = row.apply_url || row.url
+      const check = checkApplyUrl(applyUrl, { production, extraHosts })
+      if (!check.ok) {
+        await finish(row, 'needs_user', check.reason)
+        continue
+      }
+      if (deps.checkApplyHost) {
+        const refused = await deps.checkApplyHost(check.host, { production })
+        if (refused) {
+          await finish(row, 'needs_user', refused)
+          continue
+        }
+      }
+      const allowHosts = check.loopback ? Array.from(new Set(['127.0.0.1', 'localhost', check.host])) : null
 
-    const at = deps.now()
-    const base: RowPatch = { screenshot_path: result.screenshotPath, attempted_at: at, dry_run: false }
-    if (result.status === 'applied') {
-      await update(row, { ...base, status: 'applied', reason: null, applied_at: at })
-      summary.applied++
-      remaining--
-      cooling.add(key)
-    } else if (result.status === 'dry_run') {
-      await update(row, { ...base, status: 'needs_user', reason: DRY_RUN_REASON, dry_run: true })
-      summary.dryRuns++
-      remaining--
-      cooling.add(key)
-    } else if (result.submitted) {
-      // Clicked but unconfirmed (needs_user or failed): treat as sent; never retried.
-      const detail = result.reason ? ` (${result.reason})` : ''
-      await finish(row, 'needs_user', `${UNCONFIRMED_REASON}${detail}`, { ...base, applied_at: at })
-      remaining--
-      cooling.add(key)
-    } else if (result.status === 'needs_user') {
-      await finish(row, 'needs_user', result.reason || 'The form needs you', base)
-    } else {
-      await finish(row, 'failed', result.reason || 'The form could not be filled', base)
+      let aiStop: RunSummary['stopped'] = null
+      let aiStopMessage: string | undefined
+      const coverNote = String(row.cover_note || '')
+      const result = await deps.submit({
+        applyUrl,
+        pdfPath: String(pdfPath),
+        screenshotPath: paths.screenshotPath,
+        dryRun: dryRunEnv,
+        allowHosts,
+        answer: async (fields, ctx) => {
+          if (ctx.captcha) return { needsUser: 'captcha' }
+          const hashes = fields.map((f) => deps.questionHash(f.label || f.name))
+          const cached = await store.getCachedAnswers(userId, hashes)
+          const plan = deps.planAnswers(fields, answers, coverNote, cached)
+          if (plan.blockers.length) {
+            return { needsUser: `Needs your answer: ${plan.blockers.map((b) => b.label).join(', ')}` }
+          }
+          if (!plan.open.length) return { fills: plan.fills }
+
+          const questions = plan.open.map(fieldLabel)
+          const prompt = buildFormAnswerPrompt({ resume: baseResume, jobTitle: row.title, company: row.company, questions })
+          let reply: { text: string; tokens: number }
+          try {
+            reply = await deps.chat(userId, {
+              task: 'form_answer',
+              system: prompt.system,
+              user: prompt.user,
+              maxTokens: Math.min(2000, 100 + 250 * questions.length),
+            })
+          } catch (e) {
+            const kind = deps.classifyAiError(e)
+            if (kind !== 'other') {
+              aiStop = kind
+              if (e instanceof Error && e.message) aiStopMessage = e.message
+              return { needsUser: 'AI is unavailable right now' }
+            }
+            return { needsUser: `Could not draft answers to open questions: ${shortError(e)}` }
+          }
+          const drafted = parseFormAnswers(reply.text, questions.length)
+          const findings: string[] = []
+          for (let i = 0; i < drafted.length; i++) {
+            const a = drafted[i]
+            if (!a.trim() || /\bUNKNOWN\b/.test(a)) continue
+            // The question decides whether "why this company" answers may name job-post terms.
+            const opts = { jobTitle: row.title, company: row.company, question: questions[i] }
+            for (const f of deps.ats.findUnsupportedClaims(a, baseResume, jobText, opts).concat(deps.ats.findUnsupportedNumbers(a, baseResume))) {
+              if (!findings.includes(f)) findings.push(f)
+            }
+          }
+          if (findings.length) {
+            return { needsUser: `An answer would have claimed something that is not in your resume: ${findings.join(', ')}` }
+          }
+          const missing: string[] = []
+          const toCache: { hash: string; question: string; answer: string }[] = []
+          const fills = plan.fills.slice()
+          plan.open.forEach((field, i) => {
+            const a = drafted[i]
+            if (!a.trim() || /\bUNKNOWN\b/.test(a)) {
+              missing.push(questions[i])
+              return
+            }
+            fills.push({ id: field.id, value: a })
+            if (!mentionsCompany(a, row.company)) {
+              const q = field.label || field.name
+              toCache.push({ hash: deps.questionHash(q), question: q, answer: a })
+            }
+          })
+          if (toCache.length) await store.saveCachedAnswers(userId, toCache)
+          if (missing.length) return { needsUser: `Needs your answer: ${missing.join(', ')}` }
+          return { fills }
+        },
+      })
+
+      if (aiStop) {
+        // Nothing was submitted: leave the row tailored, with no attempt recorded.
+        summary.stopped = aiStop
+        if (aiStopMessage) summary.stoppedMessage = aiStopMessage
+        summary.processed--
+        break
+      }
+
+      const at = deps.now()
+      const base: RowPatch = {
+        screenshot_path: result.screenshotPath,
+        attempted_at: at,
+        dry_run: false,
+        ...(tailoredNow ? { tailored_at: at, tailored_shared: tailoredShared } : {}),
+      }
+      if (result.status === 'applied') {
+        await update(row, { ...base, status: 'applied', reason: null, applied_at: at })
+        summary.applied++
+        remaining--
+        cooling.add(key)
+      } else if (result.status === 'dry_run') {
+        await update(row, { ...base, status: 'needs_user', reason: DRY_RUN_REASON, dry_run: true })
+        summary.dryRuns++
+        remaining--
+        cooling.add(key)
+      } else if (result.submitted) {
+        // Clicked but unconfirmed (needs_user or failed): treat as sent; never retried.
+        const detail = result.reason ? ` (${result.reason})` : ''
+        await finish(row, 'needs_user', `${UNCONFIRMED_REASON}${detail}`, { ...base, applied_at: at })
+        remaining--
+        cooling.add(key)
+      } else if (result.status === 'needs_user') {
+        await finish(row, 'needs_user', result.reason || 'The form needs you', base)
+      } else {
+        await finish(row, 'failed', result.reason || 'The form could not be filled', base)
+      }
+    } finally {
+      if (tailoredNow && !row.tailored_at) {
+        await update(row, { tailored_at: deps.now(), tailored_shared: tailoredShared })
+      }
     }
   }
 
@@ -798,9 +888,12 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
     try {
       const rows = await store.listDay(userId, start, end)
       const applied = rows.filter((r) => r.status === 'applied' && inRange(r.applied_at, start, end)).map(trimRow)
-      const needsUser = rows.filter((r) => r.status === 'needs_user' || r.status === 'failed').map(trimRow)
+      const isTestRun = (r: AppRow) => r.dry_run === true || r.reason === DRY_RUN_REASON
+      const attempted = rows.filter((r) => r.status === 'needs_user' || r.status === 'failed')
+      const needsUser = attempted.filter((r) => !isTestRun(r)).map(trimRow)
+      const testRuns = attempted.filter(isTestRun).map(trimRow)
       const skipped = rows.filter((r) => r.status === 'skipped').map(trimRow)
-      if (!applied.length && !needsUser.length && !skipped.length) {
+      if (!applied.length && !needsUser.length && !skipped.length && !testRuns.length) {
         summary.digest = 'empty'
       } else {
         const email = (answers.email || '').trim() || (contact.email || '').trim()
@@ -809,7 +902,7 @@ async function runLocked(deps: Deps, userId: string, settings: Settings, summary
           summary.digest = 'failed'
         } else {
           const ok = await deps.sendDigest({
-            userId, email, name, day, applied, needsUser, skipped,
+            userId, email, name, day, applied, needsUser, skipped, testRuns,
             queuedCount: await store.countActive(userId),
             capacityLeft: summary.remaining,
             dryRun: dryRunEnv,

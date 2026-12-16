@@ -14,8 +14,10 @@ import {
   extractKeywords,
   findUnsupportedClaims,
   findDroppedNumbers,
+  findMovedClaims,
   findUnsupportedNumbers,
   requirementsExcerpt,
+  restoreFigureSpelling,
   restoreKeywordCase,
   scoreResume,
   splitSupported,
@@ -50,11 +52,11 @@ const LOCK_NAMESPACE = 0x41505431
 
 const ROW_COLUMNS = `id::text AS id, user_id, job_id, company, title, location, url, apply_url, ats, description,
   status, reason, match_score, ats_score, tries, resume_md, cover_note, pdf_path, screenshot_path,
-  tokens_used, created_at, updated_at, applied_at, attempted_at, dry_run`
+  tokens_used, created_at, updated_at, applied_at, attempted_at, dry_run, tailored_at, tailored_shared`
 
 const PATCHABLE: (keyof RowPatch)[] = [
   'status', 'reason', 'ats_score', 'tries', 'resume_md', 'cover_note', 'pdf_path',
-  'screenshot_path', 'tokens_used', 'applied_at', 'attempted_at', 'dry_run',
+  'screenshot_path', 'tokens_used', 'applied_at', 'attempted_at', 'dry_run', 'tailored_at', 'tailored_shared',
 ]
 
 function parseJson(v: unknown): unknown {
@@ -108,6 +110,8 @@ function toRow(r: Record<string, unknown>): AppRow {
     applied_at: r.applied_at ? new Date(r.applied_at as string | Date) : null,
     attempted_at: r.attempted_at ? new Date(r.attempted_at as string | Date) : null,
     dry_run: r.dry_run === true,
+    tailored_at: r.tailored_at ? new Date(r.tailored_at as string | Date) : null,
+    tailored_shared: r.tailored_shared === true,
   }
 }
 
@@ -126,7 +130,7 @@ export const pgStore: Store = {
       enabled: r.enabled === true,
       consent_at: r.consent_at ? new Date(r.consent_at) : null,
       daily_cap: num(r.daily_cap, 20),
-      min_ats: num(r.min_ats, 80),
+      min_ats: num(r.min_ats, 60),
       min_match: num(r.min_match, 60),
       blocklist: stringList(r.blocklist),
       answers: answersOf(r.answers),
@@ -339,7 +343,14 @@ export function autopilotPaths(careerOpsPath: string, row: Pick<AppRow, 'id' | '
 }
 
 export function classifyAiError(e: unknown): AiErrorKind {
-  if (e instanceof QuotaExhaustedError) return e.reason === 'needs_keys' ? 'needs_keys' : 'quota'
+  if (e instanceof QuotaExhaustedError) {
+    if (e.reason === 'needs_keys') return 'needs_keys'
+    if (e.reason === 'user_daily_limit') return 'user_daily_limit'
+    if (e.reason === 'site_daily_cap') return 'site_daily_cap'
+    if (e.reason === 'busy') return 'busy'
+    if (e.reason === 'key_rejected') return 'key_rejected'
+    return 'quota'
+  }
   if (e instanceof AiUnavailableError) return 'unavailable'
   return 'other'
 }
@@ -411,12 +422,14 @@ export function buildDeps(overrides: Partial<Deps> = {}): Deps {
       findUnsupportedNumbers,
       findDroppedNumbers,
       restoreKeywordCase,
+      restoreFigureSpelling,
+      findMovedClaims,
       requirementsExcerpt,
     },
     tailor: tailorForJob,
     chat: async (userId, req) => {
       const r = await routeChat({ userId, task: req.task, system: req.system, user: req.user, maxTokens: req.maxTokens })
-      return { text: r.text, tokens: r.tokens }
+      return { text: r.text, tokens: r.tokens, shared: r.shared }
     },
     classifyAiError,
     renderPdf: ({ resumeMd, name, outputPath }) =>
@@ -439,4 +452,21 @@ export function runForUser(userId: string): Promise<RunSummary> {
 
 export function runTick(): Promise<TickSummary> {
   return runTickWith(buildDeps())
+}
+
+/** True while a run holds this user's lock (Run now or the 15-minute job). */
+export async function isRunInProgress(userId: string): Promise<boolean> {
+  // A two-int advisory lock shows in pg_locks as classid = key1, objid = key2
+  // (as unsigned 32-bit), objsubid = 2.
+  const { rows } = await getPool().query(
+    `SELECT EXISTS (
+       SELECT 1 FROM pg_locks
+        WHERE locktype = 'advisory' AND granted AND objsubid = 2
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND classid::bigint = $1::bigint
+          AND objid::bigint = (hashtext($2)::bigint + 4294967296) % 4294967296
+     ) AS running`,
+    [LOCK_NAMESPACE, userId],
+  )
+  return rows[0]?.running === true
 }

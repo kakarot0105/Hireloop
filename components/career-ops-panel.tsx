@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { Button, Badge } from "@/components/ui"
+import React, { useEffect, useRef, useState } from "react"
+import { Button, Notice, Skeleton, StatusLight } from "@/components/ui"
+import { ButtonSpinner, ICON, Icon, LABEL } from "@/components/tools-ui"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -65,16 +66,16 @@ interface CareerOpsPanelProps {
 
 function renderMarkdown(md: string): string {
   return md
-    .replace(/^# (.+)$/gm, '<h1 class="text-lg font-bold text-ctp-mauve mt-4 mb-2">$1</h1>')
-    .replace(/^## (.+)$/gm, '<h2 class="text-base font-bold text-ctp-blue mt-4 mb-1">$1</h2>')
-    .replace(/^### (.+)$/gm, '<h3 class="text-sm font-semibold text-ctp-lavender mt-3 mb-1">$1</h3>')
+    .replace(/^# (.+)$/gm, '<h1 class="font-display text-lg font-semibold tracking-tight text-ctp-text mt-4 mb-2 first:mt-0">$1</h1>')
+    .replace(/^## (.+)$/gm, '<h2 class="font-mono text-[11px] uppercase tracking-[0.12em] text-ctp-mauve mt-5 mb-1.5">$1</h2>')
+    .replace(/^### (.+)$/gm, '<h3 class="text-sm font-semibold text-ctp-text mt-3 mb-1">$1</h3>')
     .replace(/\*\*(.+?)\*\*/g, '<strong class="text-ctp-text">$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
-    .replace(/`(.+?)`/g, '<code class="bg-ctp-surface1 px-1 rounded text-ctp-peach text-xs">$1</code>')
-    .replace(/^- (.+)$/gm, '<li class="text-xs text-ctp-subtext1 ml-4 list-disc">$1</li>')
-    .replace(/(<li[^>]*>.*?<\/li>\n?)+/gm, (list) => `<ul class="my-1">${list}</ul>`)
-    .replace(/^(?!<[htulicode])(.+)$/gm, '<p class="text-xs text-ctp-subtext0 my-0.5">$1</p>')
-    .replace(/^---$/gm, '<hr class="border-ctp-surface1 my-3" />')
+    .replace(/`(.+?)`/g, '<code class="bg-ctp-surface0 px-1 rounded text-ctp-peach font-mono text-xs">$1</code>')
+    .replace(/^- (.+)$/gm, '<li class="text-sm text-ctp-subtext1 ml-4 list-disc marker:text-ctp-overlay2">$1</li>')
+    .replace(/(<li[^>]*>.*?<\/li>\n?)+/gm, (list) => `<ul class="my-1.5 space-y-1">${list}</ul>`)
+    .replace(/^(?!<[htulicode])(.+)$/gm, '<p class="text-sm leading-relaxed text-ctp-subtext1 my-1">$1</p>')
+    .replace(/^---$/gm, '<hr class="border-ctp-surface1 my-4" />')
 }
 
 // ─── Main component ────────────────────────────────────────────────────────────
@@ -178,6 +179,13 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
     }
     return () => { es.close(); eventSourceRef.current = null }
   }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [open, onClose])
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
@@ -317,88 +325,114 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
   const hasCoverLetter = !!(jobData?.cover_letter || analyzeResult?.coverLetter)
 
   return (
-    <div className="fixed inset-0 z-50 flex">
+    <div className="fixed inset-0 z-[70] flex">
       {/* Backdrop */}
-      <div className="flex-1 bg-black/40" onClick={onClose} />
+      <div className="flex-1 bg-ctp-crust/80" onClick={onClose} />
 
       {/* Panel */}
-      <div className="w-full max-w-2xl bg-ctp-base border-l border-ctp-surface1 flex flex-col h-full overflow-hidden shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="career-ops"
+        className="animate-enter flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-ctp-surface2 bg-ctp-mantle shadow-[inset_1px_0_0_0_rgba(205,214,244,0.04),-24px_0_64px_-16px_rgba(0,0,0,0.7)]"
+      >
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-ctp-surface1 bg-ctp-mantle">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-ctp-mauve">⚡ career-ops</span>
-              <span className={`w-2 h-2 rounded-full shrink-0 ${connected ? "bg-ctp-green" : "bg-ctp-red"}`} />
-            </div>
-            {queuedJob && (
-              <div className="text-xs text-ctp-subtext0 truncate mt-0.5">
-                {queuedJob.title} · {queuedJob.company}
+        <div className="flex items-center justify-between gap-3 border-b border-ctp-surface1 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-ctp-mauve/30 bg-ctp-mauve/15 text-ctp-mauve"
+            >
+              <Icon d={ICON.bolt} className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                <h2 className="font-display text-lg font-semibold tracking-tight text-ctp-text">career-ops</h2>
+                <StatusLight size="sm" state={connected ? "ok" : "idle"} label={connected ? "Connected" : "Not connected"} className="[&>span:last-child]:text-xs" />
               </div>
-            )}
+              {queuedJob && (
+                <p className="truncate text-sm text-ctp-subtext0">
+                  {queuedJob.title} · {queuedJob.company}
+                </p>
+              )}
+            </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>✕</Button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-ctp-subtext0 transition-colors duration-150 hover:bg-ctp-surface0/70 hover:text-ctp-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve"
+          >
+            <Icon d={ICON.close} />
+            Close
+          </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-ctp-surface1 bg-ctp-mantle">
+        <div role="tablist" aria-label="career-ops views" className="flex gap-1 border-b border-ctp-surface1 px-2 sm:px-4">
           {(["apply", "pipeline"] as const).map(t => (
             <button
               key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
               onClick={() => setTab(t)}
-              className={`px-4 py-2 text-sm font-medium transition-colors capitalize ${
-                tab === t
-                  ? "text-ctp-mauve border-b-2 border-ctp-mauve"
-                  : "text-ctp-subtext0 hover:text-ctp-text"
+              className={`relative min-h-[44px] px-4 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ctp-mauve ${
+                tab === t ? "text-ctp-text" : "text-ctp-subtext0 hover:text-ctp-text"
               }`}
             >
               {t === "apply" ? "Apply" : "Pipeline"}
+              <span
+                aria-hidden="true"
+                className={`absolute inset-x-3 bottom-0 h-0.5 rounded-full transition-colors duration-150 ${tab === t ? "bg-ctp-mauve" : "bg-transparent"}`}
+              />
             </button>
           ))}
         </div>
 
         {/* ── APPLY TAB ── */}
         {tab === "apply" && (
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+          <div className="flex-1 divide-y divide-ctp-surface1 overflow-y-auto overscroll-contain px-4 sm:px-6">
 
             {/* Step 1: Resume */}
-            <section>
-              <h2 className="text-xs font-semibold text-ctp-subtext0 uppercase tracking-wider mb-2">
-                Step 1 — Tailored Resume
-              </h2>
+            <section className="py-5">
+              <StepHead n={1} title="Tailored Resume" />
               {jobLoading && (
-                <div className="text-xs text-ctp-subtext0 flex items-center gap-2">
-                  <span className="w-3 h-3 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-                  Loading resume…
+                <div role="status" aria-label="Loading resume" className="space-y-2.5">
+                  <p className="text-sm text-ctp-subtext0">Loading resume…</p>
+                  <Skeleton variant="line" className="w-full" />
+                  <Skeleton variant="line" className="w-11/12" />
+                  <Skeleton variant="line" className="w-3/4" />
                 </div>
               )}
               {jobError && !jobLoading && (
-                <div className="text-xs bg-ctp-surface0 rounded-lg px-3 py-2 space-y-1">
-                  <p className="text-ctp-red">{jobError}</p>
+                <Notice tone="error" title={jobError}>
                   {jobError.toLowerCase().includes("not found") && (
-                    <p className="text-ctp-subtext0">
+                    <p className="text-ctp-subtext1">
                       This job wasn&apos;t saved to your account. Try searching for it again so it gets saved automatically.
                     </p>
                   )}
                   {jobError.toLowerCase().includes("resume") && (
-                    <p className="text-ctp-subtext0">
+                    <p className="text-ctp-subtext1">
                       Go to <strong className="text-ctp-text">Profile</strong> and upload your resume first.
                     </p>
                   )}
-                </div>
+                </Notice>
               )}
               {!jobLoading && hasResume && (
                 <>
                   {/* Sub-tab: resume / cover letter */}
-                  <div className="flex gap-1 mb-2">
+                  <div role="group" aria-label="Document" className="mb-3 inline-flex rounded-lg border border-ctp-surface1 bg-ctp-crust p-1">
                     {(["resume", "cover"] as const).map(v => (
                       <button
                         key={v}
+                        type="button"
+                        aria-pressed={resumeView === v}
                         onClick={() => setResumeView(v)}
-                        className={`px-3 py-1 text-xs rounded-full border transition-colors ${
+                        className={`h-11 rounded-md px-3.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ctp-mauve sm:h-8 ${
                           resumeView === v
-                            ? "bg-ctp-mauve text-ctp-base border-ctp-mauve"
-                            : "border-ctp-surface1 text-ctp-subtext0 hover:border-ctp-mauve"
+                            ? "bg-ctp-surface0 text-ctp-text shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06)]"
+                            : "text-ctp-subtext0 hover:text-ctp-text"
                         }`}
                       >
                         {v === "resume" ? "Resume" : "Cover Letter"}
@@ -406,7 +440,7 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
                     ))}
                   </div>
 
-                  <div className="bg-ctp-surface0 rounded-lg p-3 max-h-64 overflow-y-auto text-xs leading-relaxed">
+                  <div className="max-h-72 overflow-y-auto rounded-xl border border-ctp-surface1 bg-ctp-base px-4 py-4 break-words sm:px-5">
                     {resumeView === "resume" ? (
                       <div
                         dangerouslySetInnerHTML={{
@@ -422,35 +456,31 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
                         }}
                       />
                     ) : (
-                      <p className="text-ctp-subtext0">
-                        Cover letter will appear here after you run "Analyze Form" below.
+                      <p className="text-sm text-ctp-subtext0">
+                        Cover letter will appear here after you run &quot;Analyze Form&quot; below.
                       </p>
                     )}
                   </div>
 
-                  <div className="mt-2 flex items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                     <Button
-                      size="sm"
                       variant="secondary"
                       onClick={handleGeneratePdf}
                       disabled={pdfLoading}
+                      className="sm:!min-h-[36px] sm:!py-1.5"
                     >
-                      {pdfLoading ? (
-                        <span className="flex items-center gap-1">
-                          <span className="w-3 h-3 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-                          Generating…
-                        </span>
-                      ) : pdfDone ? "✅ PDF Downloaded" : "Download PDF"}
+                      {pdfLoading ? <ButtonSpinner tone="mauve" /> : <Icon d={pdfDone ? ICON.check : ICON.download} />}
+                      {pdfLoading ? "Generating…" : pdfDone ? "PDF Downloaded" : "Download PDF"}
                     </Button>
                     {pdfDone && (
-                      <span className="text-xs text-ctp-green">Saved to career-ops/output/</span>
+                      <span className="font-mono text-xs text-ctp-green">Saved to career-ops/output/</span>
                     )}
                   </div>
                 </>
               )}
               {!jobLoading && !hasResume && !jobError && (
-                <div className="bg-ctp-surface0 rounded-lg px-3 py-3 space-y-2">
-                  <p className="text-xs text-ctp-subtext0">
+                <div className="space-y-3 rounded-xl border border-dashed border-ctp-surface2 bg-ctp-crust/40 px-4 py-4">
+                  <p className="text-sm text-ctp-subtext0">
                     No tailored resume yet.{" "}
                     {jobData
                       ? "Click below to generate one using your profile resume."
@@ -459,19 +489,15 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
                   {jobData && (
                     <>
                       {tailorError && (
-                        <p className="text-xs text-ctp-red">{tailorError}</p>
+                        <p role="alert" className="text-sm text-ctp-red">{tailorError}</p>
                       )}
                       <Button
-                        size="sm"
                         onClick={handleTailor}
                         disabled={tailorLoading}
+                        className="w-full sm:w-auto"
                       >
-                        {tailorLoading ? (
-                          <span className="flex items-center gap-1">
-                            <span className="w-3 h-3 border-2 border-ctp-base border-t-transparent rounded-full animate-spin" />
-                            Generating resume…
-                          </span>
-                        ) : "Generate Tailored Resume"}
+                        {tailorLoading ? <ButtonSpinner /> : <Icon d={ICON.doc} />}
+                        {tailorLoading ? "Generating resume…" : "Generate Tailored Resume"}
                       </Button>
                     </>
                   )}
@@ -479,102 +505,98 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
               )}
             </section>
 
-            {/* Divider */}
-            <hr className="border-ctp-surface1" />
-
             {/* Step 2: Form Analysis */}
-            <section>
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="text-xs font-semibold text-ctp-subtext0 uppercase tracking-wider">
-                  Step 2 — Analyze Application Form
-                </h2>
-                <Button
-                  size="sm"
-                  onClick={handleAnalyzeForm}
-                  disabled={analyzeLoading}
-                >
-                  {analyzeLoading ? (
-                    <span className="flex items-center gap-1">
-                      <span className="w-3 h-3 border-2 border-ctp-base border-t-transparent rounded-full animate-spin" />
-                      Analyzing…
-                    </span>
-                  ) : analyzeResult ? "Re-Analyze" : "Analyze Form"}
-                </Button>
-              </div>
+            <section className="py-5">
+              <StepHead
+                n={2}
+                title="Analyze Application Form"
+                action={
+                  <Button
+                    onClick={handleAnalyzeForm}
+                    disabled={analyzeLoading}
+                    className="sm:!min-h-[36px] sm:!py-1.5"
+                  >
+                    {analyzeLoading && <ButtonSpinner />}
+                    {analyzeLoading ? "Analyzing…" : analyzeResult ? "Re-Analyze" : "Analyze Form"}
+                  </Button>
+                }
+              />
 
               {analyzeError && (
-                <div className="text-xs text-ctp-red bg-ctp-surface0 rounded-lg px-3 py-2 mb-2">
+                <Notice tone="error" className="mb-3">
                   {analyzeError}
-                </div>
+                </Notice>
               )}
 
               {analyzeResult && (
                 <>
                   {analyzeResult.summary && (
-                    <div className="text-xs text-ctp-green bg-ctp-surface0 rounded-lg px-3 py-2 mb-3">
+                    <Notice tone="success" className="mb-3">
                       {analyzeResult.summary}
-                    </div>
+                    </Notice>
                   )}
-                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  <ul className="max-h-72 divide-y divide-ctp-surface1 overflow-y-auto rounded-xl border border-ctp-surface1 bg-ctp-base">
                     {analyzeResult.fields.map((f, i) => (
-                      <div key={i} className="bg-ctp-surface0 rounded-lg px-3 py-2">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-xs font-medium text-ctp-text">{f.label}</span>
-                          <span className="text-[10px] text-ctp-subtext0 bg-ctp-surface1 px-1.5 py-0.5 rounded">
+                      <li key={i} className="px-4 py-3">
+                        <div className="mb-1 flex items-start justify-between gap-3">
+                          <span className="min-w-0 text-sm font-medium text-ctp-text break-words">{f.label}</span>
+                          <span className="shrink-0 rounded border border-ctp-surface2 bg-ctp-surface0 px-1.5 py-0.5 font-mono text-[11px] text-ctp-subtext1">
                             {f.type}
                           </span>
                         </div>
-                        <p className="text-xs text-ctp-subtext1 leading-relaxed">{f.answer}</p>
+                        <p className="text-sm leading-relaxed text-ctp-subtext1 break-words">{f.answer}</p>
                         {f.notes && (
-                          <p className="text-[10px] text-ctp-yellow mt-1">⚠ {f.notes}</p>
+                          <p className="mt-1.5 flex items-start gap-1.5 text-xs text-ctp-peach">
+                            <Icon d={ICON.alert} className="mt-px h-3.5 w-3.5" />
+                            <span className="min-w-0 break-words">{f.notes}</span>
+                          </p>
                         )}
-                      </div>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </>
               )}
 
               {!analyzeResult && !analyzeLoading && (
-                <p className="text-xs text-ctp-subtext0">
+                <p className="text-sm leading-relaxed text-ctp-subtext0">
                   Fetches the application page and generates ready-to-paste answers for every field using your resume.
                 </p>
               )}
+              {!analyzeResult && analyzeLoading && (
+                <div role="status" aria-label="Analyzing form" className="space-y-2.5">
+                  <Skeleton variant="line" className="w-full" />
+                  <Skeleton variant="line" className="w-5/6" />
+                  <Skeleton variant="line" className="w-2/3" />
+                </div>
+              )}
             </section>
 
-            {/* Divider */}
-            <hr className="border-ctp-surface1" />
-
             {/* Step 3: Auto-Fill */}
-            <section>
-              <h2 className="text-xs font-semibold text-ctp-subtext0 uppercase tracking-wider mb-2">
-                Step 3 — Auto-Fill &amp; Submit
-              </h2>
+            <section className="py-5">
+              <StepHead n={3} title="Auto-Fill & Submit" />
               {analyzeResult ? (
-                <div className="space-y-2">
-                  <p className="text-xs text-ctp-subtext0">
-                    Opens a real browser, fills {analyzeResult.fields.length} field{analyzeResult.fields.length !== 1 ? "s" : ""}, then waits for you to review and click Submit.
+                <div className="space-y-3">
+                  <p className="text-sm leading-relaxed text-ctp-subtext0">
+                    Opens a real browser, fills <span className="font-mono tabular-nums text-ctp-text">{analyzeResult.fields.length}</span> field{analyzeResult.fields.length !== 1 ? "s" : ""}, then waits for you to review and click Submit.
                   </p>
                   {autofillDone ? (
-                    <div className="text-xs text-ctp-green bg-ctp-surface0 rounded-lg px-3 py-2">
-                      ✅ Browser opened — review the form and click Submit when ready.
-                    </div>
+                    <Notice tone="success">
+                      Browser opened — review the form and click Submit when ready.
+                    </Notice>
                   ) : (
                     <Button
                       onClick={handleAutofill}
                       disabled={autofillLoading}
+                      className="w-full sm:w-auto"
                     >
-                      {autofillLoading ? (
-                        <span className="flex items-center gap-2">
-                          <span className="w-4 h-4 border-2 border-ctp-base border-t-transparent rounded-full animate-spin" />
-                          Opening browser…
-                        </span>
-                      ) : "⚡ Auto-Fill in Browser"}
+                      {autofillLoading ? <ButtonSpinner /> : <Icon d={ICON.bolt} />}
+                      {autofillLoading ? "Opening browser…" : "Auto-Fill in Browser"}
                     </Button>
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-ctp-subtext0">
-                  Run "Analyze Form" first to generate field answers.
+                <p className="text-sm text-ctp-subtext0">
+                  Run &quot;Analyze Form&quot; first to generate field answers.
                 </p>
               )}
             </section>
@@ -583,22 +605,23 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
 
         {/* ── PIPELINE TAB ── */}
         {tab === "pipeline" && (
-          <div className="flex flex-1 overflow-hidden">
+          <div className="flex flex-1 flex-col overflow-hidden sm:flex-row">
             {/* Left: list + log */}
-            <div className="w-52 border-r border-ctp-surface1 flex flex-col">
+            <div className="flex max-h-[50%] shrink-0 flex-col border-b border-ctp-surface1 sm:max-h-none sm:w-60 sm:border-b-0 sm:border-r">
               {/* Queue button */}
               {queuedJob && (
-                <div className="px-3 py-2 border-b border-ctp-surface1">
-                  <Button size="sm" onClick={handleQueueJob} disabled={!!queueStatus} className="w-full">
+                <div className="border-b border-ctp-surface1 p-3">
+                  <Button onClick={handleQueueJob} disabled={!!queueStatus} className="w-full sm:!min-h-[36px] sm:!py-1.5">
+                    {!queueStatus && <Icon d={ICON.plus} />}
                     {queueStatus || "Add to Pipeline"}
                   </Button>
                   {queueStatus === "Added!" && (
-                    <p className="text-[10px] text-ctp-green mt-1">
-                      Run <code className="bg-ctp-surface1 px-1 rounded">/career-ops pipeline</code>
+                    <p className="mt-2 text-xs text-ctp-green">
+                      Run <code className="rounded bg-ctp-surface0 px-1 font-mono">/career-ops pipeline</code>
                     </p>
                   )}
                   {pipeline && (
-                    <p className="text-[10px] text-ctp-subtext0 mt-1">
+                    <p className="mt-2 font-mono text-xs tabular-nums text-ctp-subtext0">
                       {pipeline.pending} pending · {pipeline.done} done
                     </p>
                   )}
@@ -606,24 +629,26 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
               )}
 
               {/* Reports */}
-              <div className="flex-1 overflow-y-auto">
-                <div className="px-3 py-2 text-xs font-semibold text-ctp-subtext0 uppercase tracking-wider border-b border-ctp-surface1">
-                  Reports ({reports.length})
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className={`${LABEL} border-b border-ctp-surface1 px-3 py-2.5`}>
+                  Reports (<span className="tabular-nums">{reports.length}</span>)
                 </div>
                 {reports.length === 0 ? (
-                  <div className="px-3 py-4 text-xs text-ctp-subtext0 text-center">
+                  <div className="px-3 py-4 text-center text-sm text-ctp-subtext0">
                     No reports yet.
                   </div>
                 ) : (
                   reports.map((r) => (
                     <button
                       key={r.filename}
+                      type="button"
                       onClick={() => setActiveReport(r)}
-                      className={`w-full text-left px-3 py-2 text-xs border-b border-ctp-surface0 hover:bg-ctp-surface0 transition-colors ${
-                        activeReport?.filename === r.filename ? "bg-ctp-surface1 text-ctp-mauve" : "text-ctp-text"
+                      aria-pressed={activeReport?.filename === r.filename}
+                      className={`flex min-h-[44px] w-full items-center border-b border-ctp-surface1/60 px-3 text-left text-sm transition-colors duration-150 hover:bg-ctp-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ctp-mauve ${
+                        activeReport?.filename === r.filename ? "bg-ctp-surface0 text-ctp-mauve" : "text-ctp-text"
                       }`}
                     >
-                      <div className="truncate">{r.filename.replace(/\.md$/, "")}</div>
+                      <span className="truncate">{r.filename.replace(/\.md$/, "")}</span>
                     </button>
                   ))
                 )}
@@ -631,13 +656,14 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
 
               {/* PDFs */}
               {pdfs.length > 0 && (
-                <div className="border-t border-ctp-surface1 max-h-24 overflow-y-auto">
-                  <div className="px-3 py-1.5 text-xs font-semibold text-ctp-subtext0 uppercase tracking-wider">
+                <div className="max-h-24 overflow-y-auto border-t border-ctp-surface1">
+                  <div className={`${LABEL} px-3 py-2`}>
                     PDFs
                   </div>
                   {pdfs.map((p) => (
-                    <div key={p.filename} className="px-3 py-1 text-xs text-ctp-green truncate">
-                      ✅ {p.filename}
+                    <div key={p.filename} className="flex items-center gap-1.5 px-3 py-1 text-xs text-ctp-green">
+                      <Icon d={ICON.check} className="h-3.5 w-3.5" />
+                      <span className="truncate">{p.filename}</span>
                     </div>
                   ))}
                 </div>
@@ -646,10 +672,12 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
               {/* Log */}
               <div
                 ref={logRef}
-                className="h-28 overflow-y-auto border-t border-ctp-surface1 bg-ctp-mantle px-2 py-1 font-mono"
+                role="log"
+                aria-label="career-ops events"
+                className="h-28 shrink-0 overflow-y-auto border-t border-ctp-surface1 bg-ctp-crust px-3 py-2 font-mono"
               >
                 {events.map((e, i) => (
-                  <div key={i} className={`text-[10px] leading-4 ${
+                  <div key={i} className={`text-[11px] leading-5 break-words ${
                     e.type === "report" ? "text-ctp-green" :
                     e.type === "pdf" ? "text-ctp-blue" :
                     e.type === "warning" ? "text-ctp-red" :
@@ -663,27 +691,47 @@ export default function CareerOpsPanel({ open, onClose, queuedJob }: CareerOpsPa
             </div>
 
             {/* Right: report content */}
-            <div className="flex-1 overflow-y-auto px-4 py-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 break-words sm:px-5">
               {activeReport ? (
                 <div
-                  className="prose prose-sm max-w-none"
+                  className="max-w-none"
                   dangerouslySetInnerHTML={{ __html: renderMarkdown(activeReport.content) }}
                 />
               ) : (
-                <div className="flex flex-col items-center justify-center h-full text-center text-ctp-subtext0">
-                  <div className="text-4xl mb-3">⚡</div>
-                  <div className="text-sm font-medium mb-1">Waiting for career-ops</div>
-                  <div className="text-xs max-w-xs">
-                    Add a job to the pipeline, then run{" "}
-                    <code className="bg-ctp-surface1 px-1 rounded text-ctp-peach">/career-ops pipeline</code>{" "}
-                    in your terminal.
+                <div className="flex h-full flex-col items-center justify-center px-2 py-8 text-center">
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-ctp-surface1 bg-ctp-base text-ctp-mauve shadow-[inset_0_1px_0_0_rgba(205,214,244,0.06)]">
+                    <Icon d={ICON.bolt} className="h-6 w-6" />
                   </div>
+                  <p className="font-display text-base font-semibold text-ctp-text">Waiting for career-ops</p>
+                  <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-ctp-subtext0">
+                    Add a job to the pipeline, then run{" "}
+                    <code className="rounded bg-ctp-surface0 px-1 font-mono text-xs text-ctp-peach">/career-ops pipeline</code>{" "}
+                    in your terminal.
+                  </p>
                 </div>
               )}
             </div>
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+function StepHead({ n, title, action }: { n: number; title: string; action?: React.ReactNode }) {
+  return (
+    <div className="mb-3 flex min-h-[44px] items-center gap-3">
+      <span
+        aria-hidden="true"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-ctp-mauve/45 bg-ctp-crust font-mono text-[11px] font-semibold tabular-nums text-ctp-mauve"
+      >
+        {n}
+      </span>
+      <h3 className="min-w-0 flex-1 font-display text-base font-semibold tracking-tight text-ctp-text">
+        <span className="sr-only">Step {n}: </span>
+        {title}
+      </h3>
+      {action && <div className="shrink-0">{action}</div>}
     </div>
   )
 }

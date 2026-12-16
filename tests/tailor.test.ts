@@ -525,3 +525,48 @@ test('tailorForJob: an earlier truthful draft is kept when a rewrite makes thing
   assert.match(res.resume_md ?? '', /Migrated services from EC2 to EKS/)
   assert.doesNotMatch(res.resume_md ?? '', /60 services/)
 })
+
+test('tailorForJob: invented years, degree, seniority and certification are removed in a rewrite', async () => {
+  const inflated = clean
+    .replace('Frontend engineer with 4 years', 'Senior frontend engineer with 8 years')
+    .replace('I would like to help your growth team', 'As a certified accessibility specialist with an MBA, I would like to help your growth team')
+  assert.notEqual(inflated, clean)
+  const fake = fakeChat([inflated, clean])
+  const r = await tailorForJob(deps(fake.chat).deps, input())
+  assert.equal(r.status, 'tailored')
+  assert.equal(fake.calls.length, 2)
+  for (const label of ['number 8 years', 'title Senior', 'degree MBA', 'certification accessibility']) {
+    assert.match(fake.calls[1].user, new RegExp(`REMOVE[^\\n]*${label}`), label)
+  }
+})
+
+test('tailorForJob: figures written as words or "35 %" are put back as the base writes them', async () => {
+  const reworded = resumeBackend
+    .replace('Moved 12 services', 'Moved twelve services')
+    .replace('used by 4 internal teams', 'used by four internal teams')
+    .replace('database load by 35%', 'database load by 35 %')
+  assert.notEqual(reworded, resumeBackend)
+  const fake = fakeChat([`${reworded}\n${COVER_NOTE_MARKER}\n${backendNote}`])
+  const r = await tailorForJob(deps(fake.chat).deps, backendInput())
+  assert.equal(r.status, 'tailored')
+  assert.equal(r.tries, 1)
+  assert.equal(r.resume_md, resumeBackend.trim())
+})
+
+test('tailorForJob: a skill moved to another job is sent back in a rewrite', async () => {
+  const movedDraft = backendClean.replace(
+    '- Wrote unit tests with Jest and raised coverage from 40% to 85%',
+    '- Wrote unit tests with Jest and raised coverage from 40% to 85%\n- Built Helm charts for the order services',
+  )
+  assert.notEqual(movedDraft, backendClean)
+  const fake = fakeChat([movedDraft, backendClean])
+  const r = await tailorForJob(deps(fake.chat).deps, backendInput())
+  assert.equal(r.status, 'tailored')
+  assert.equal(fake.calls.length, 2)
+  assert.match(fake.calls[1].user, /MOVE BACK[^]*- helm \(under "Software Engineer, Cartwheel Commerce \(2018 - 2021\)"\)/)
+
+  const stuck = fakeChat([movedDraft, movedDraft, movedDraft])
+  const r2 = await tailorForJob(deps(stuck.chat).deps, backendInput())
+  assert.equal(r2.status, 'skipped')
+  assert.equal(r2.reason, 'The AI moved facts to a different job: helm under "Software Engineer, Cartwheel Commerce (2018 - 2021)"')
+})

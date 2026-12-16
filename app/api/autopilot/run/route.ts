@@ -1,18 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { headers } from 'next/headers'
-import { createHash, timingSafeEqual } from 'crypto'
 import { auth } from '@/lib/auth'
 import { runForUser, runTick } from '@/lib/autopilot-server'
+import { secretMatches } from '@/lib/api-input'
 
 export const dynamic = 'force-dynamic'
-
-function secretMatches(given: string | null, expected: string): boolean {
-  if (given === null) return false
-  // Hash both so the compare is constant-time whatever the lengths.
-  const a = createHash('sha256').update(given).digest()
-  const b = createHash('sha256').update(expected).digest()
-  return timingSafeEqual(a, b)
-}
 
 // Cron: runs one tick over every enabled user.
 export async function GET(req: NextRequest) {

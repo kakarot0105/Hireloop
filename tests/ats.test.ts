@@ -15,6 +15,7 @@ import {
   requirementsExcerpt,
 } from '../lib/ats.ts'
 import { findDroppedNumbers, restoreKeywordCase, findUnsupportedNumbers as unsupportedNumbers } from '../lib/ats.ts'
+import { restoreFigureSpelling, findMovedClaims } from '../lib/ats.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const fixture = (name: string) => readFileSync(path.join(here, 'fixtures', 'ats', name), 'utf8')
@@ -274,8 +275,10 @@ test('findUnsupportedNumbers catches numbers written as words and multipliers', 
   assert.deepEqual(findUnsupportedNumbers('Hired 12 engineers', 'Hired a dozen engineers'), [])
   assert.deepEqual(findUnsupportedNumbers('Doubled signups', 'Grew signups 2x'), [])
   assert.deepEqual(findUnsupportedNumbers('Made builds 2x faster', 'Doubled build speed'), [])
-  // A lone small number word is ignored, like a single digit.
-  assert.deepEqual(findUnsupportedNumbers('Led three teams and one migration', 'Led teams'), [])
+  // A lone small number word is ignored, like a single digit...
+  assert.deepEqual(findUnsupportedNumbers('Shipped three releases and one migration', 'Shipped releases'), [])
+  // ...unless it gives the size of what the candidate led or managed.
+  assert.deepEqual(findUnsupportedNumbers('Led three teams and one migration', 'Led teams'), ['number led three'])
 })
 
 test('findUnsupportedNumbers catches invented metrics and dates', () => {
@@ -364,4 +367,160 @@ test('restoreKeywordCase: keywords get the base resume\'s capitals back', () => 
   assert.equal(restoreKeywordCase('go to production', '- Wrote services in Go', ['go']), 'go to production')
   // A term on its own gives the spelling shown to the AI.
   assert.equal(restoreKeywordCase('github actions', resumeBackend, ['github actions']), 'GitHub Actions')
+})
+
+// ---------------------------------------------------------------------------
+// Truthfulness gaps: small numbers, degrees, titles, certifications, answers
+// ---------------------------------------------------------------------------
+
+const acmeOpts = { jobTitle: 'Software Engineer', company: 'Acme' }
+const vagueResume = tailoredVague.split('---COVER NOTE---')[0]
+
+test('findUnsupportedNumbers: small numbers that size experience or scope need the base resume', () => {
+  const base = '# A\n## Summary\nEngineer with 5 years of experience and 4+ years in Python.\n- Mentored three junior engineers\n- Led a team of 4'
+  assert.deepEqual(findUnsupportedNumbers('Engineer with 8 years of experience', base), ['number 8 years'])
+  assert.deepEqual(findUnsupportedNumbers('5+ years building APIs', '- 4 years building APIs'), ['number 5+ years'])
+  assert.deepEqual(findUnsupportedNumbers('Led a team of 6', base), ['number team of 6'])
+  assert.deepEqual(findUnsupportedNumbers('Managed 6 engineers', base), ['number 6 engineers'])
+  assert.deepEqual(findUnsupportedNumbers('Had six direct reports', base), ['number six direct reports'])
+  assert.deepEqual(findUnsupportedNumbers('Managed 7 and led eight', base), ['number managed 7', 'number led eight'])
+  assert.deepEqual(findUnsupportedNumbers('Eight years of experience', base), ['number eight years'])
+  assert.deepEqual(findUnsupportedNumbers('10 yrs in fintech', base), ['number 10 yrs'])
+  // Years need the same number of years in the base, not just the number.
+  assert.deepEqual(findUnsupportedNumbers('4 years of Go', '- Led a team of 4'), ['number 4 years'])
+  // Supported in digits or words; other uses of small numbers stay ignored.
+  assert.deepEqual(findUnsupportedNumbers('Engineer with five years of experience', base), [])
+  assert.deepEqual(findUnsupportedNumbers('4 years in Python', base), [])
+  assert.deepEqual(findUnsupportedNumbers('Mentored 3 junior engineers and led a team of four', base), [])
+  assert.deepEqual(findUnsupportedNumbers('Led one of the largest migrations across 3 apps', base), [])
+  assert.deepEqual(findUnsupportedNumbers('Managed twenty million in spend', 'Managed $20M in spend'), [])
+  // No new findings on the real drafts and resumes.
+  assert.deepEqual(findUnsupportedNumbers(tailoredClean, resumeFrontend), [])
+  assert.deepEqual(findUnsupportedNumbers(tailoredVague, resumeBackend), ['number dozens'])
+  for (const r of [resumeBackend, resumeFrontend, resumeMarketing]) assert.deepEqual(findUnsupportedNumbers(r, r), [])
+})
+
+test('findUnsupportedClaims: degrees the base resume does not hold', () => {
+  const base = '# A\nBoston, MA\n## Education\n### B.S. Computer Science, State University (2018)'
+  assert.deepEqual(findUnsupportedClaims('I hold an MBA and an M.S. in data science.', base, ''), ['degree MBA', 'degree M.S.'])
+  assert.deepEqual(findUnsupportedClaims('I earned a PhD and a JD.', base, ''), ['degree PhD', 'degree JD'])
+  assert.deepEqual(findUnsupportedClaims("I also have a master's degree and an associate's.", base, ''), ["degree master's", "degree associate's"])
+  assert.deepEqual(findUnsupportedClaims('Master of Science, State University', base, ''), ['degree Master of Science'])
+  // A state abbreviation in the base does not back an "MA" degree.
+  assert.deepEqual(findUnsupportedClaims('I hold an MA.', base, ''), ['degree MA'])
+  // The same degree written another way, or just its level, is supported.
+  assert.deepEqual(findUnsupportedClaims('I hold a BS in Computer Science.', base, ''), [])
+  assert.deepEqual(findUnsupportedClaims("I have a bachelor's degree in computer science.", base, ''), [])
+  assert.deepEqual(findUnsupportedClaims('Bachelor of Science, Computer Science', base, ''), [])
+  assert.deepEqual(findUnsupportedClaims('M.Sc. and B.S.N. holder', '# A\n- MS, Bachelor of Science in Nursing', ''), [])
+  // Not degrees: milliseconds, "Ms.", MS Office, a state after a city, Scrum Master.
+  const other = '# A\nBoston, MA\n- Cut p95 from 900 ms to 120 ms\n- Reported to Ms. Lee using MS Excel'
+  assert.deepEqual(findUnsupportedClaims('Cut p95 from 900 ms to 120 ms in Boston, MA. Reported to Ms. Lee using MS Excel.', other, ''), [])
+  // No new findings on the real drafts.
+  assert.deepEqual(findUnsupportedClaims(tailoredClean, resumeFrontend, jobFrontend, { jobTitle: 'Frontend Engineer, Growth', company: 'Lumen Health' }), [])
+  assert.deepEqual(findUnsupportedClaims(tailoredVague, resumeBackend, jobBackend, acmeOpts), [])
+})
+
+test('findUnsupportedClaims: seniority titles the base resume never uses', () => {
+  const opts = { jobTitle: 'Senior Frontend Engineer', company: 'Lumen Health' }
+  const claims = (text: string, o: object = opts) => findUnsupportedClaims(text, resumeFrontend, jobFrontend, o)
+  assert.deepEqual(claims('## Summary\nSenior Frontend Engineer with 4 years of React.'), ['title Senior'])
+  assert.deepEqual(claims('Senior frontend engineer with 4 years of React.', { jobTitle: 'Frontend Engineer, Growth', company: 'Lumen Health' }), ['title Senior'])
+  assert.deepEqual(claims('I was the Lead Engineer on the booking flow.'), ['title Lead'])
+  assert.deepEqual(claims('I was the tech lead for the booking flow.'), ['title Lead'])
+  assert.deepEqual(claims('I am a Staff Engineer.'), ['title Staff'])
+  assert.deepEqual(claims('Promoted to Principal Engineer.'), ['title Principal'])
+  assert.deepEqual(claims('As Engineering Manager I ran the growth team.'), ['title Manager'])
+  assert.deepEqual(claims('I served as Head of Frontend.'), ['title Head of'])
+  assert.deepEqual(claims('I was Director of Engineering.'), ['title Director'])
+  assert.deepEqual(claims('I was Vice President of Product.'), ['title VP'])
+  assert.deepEqual(claims('I was Chief of Staff.'), ['title Chief'])
+  // Quoting the target job's title is fine; so are other people's titles and the verb "lead".
+  assert.deepEqual(claims('I am applying for the Senior Frontend Engineer role at Lumen Health.'), [])
+  assert.deepEqual(
+    claims('Dear Hiring Manager, I reported to the Engineering Manager, worked with senior engineers, presented to senior leadership and lead weekly demos.'),
+    [],
+  )
+  // A base that uses the word supports it.
+  assert.deepEqual(findUnsupportedClaims('Senior Software Engineer leading payments', resumeBackend, ''), [])
+})
+
+test('findUnsupportedClaims: certifications and licences need the base resume', () => {
+  assert.deepEqual(findUnsupportedClaims('I am certified.', resumeBackend, ''), ['certified'])
+  assert.deepEqual(findUnsupportedClaims('I am certified in Kubernetes.', resumeBackend, ''), ['certification kubernetes'])
+  assert.deepEqual(findUnsupportedClaims('I am AWS certified.', resumeBackend, ''), ['certification aws'])
+  assert.deepEqual(findUnsupportedClaims('I hold a certification in Python.', resumeBackend, ''), ['certification python'])
+  assert.deepEqual(findUnsupportedClaims('I am licensed in Texas.', resumeBackend, ''), ['licensed'])
+  assert.deepEqual(findUnsupportedClaims('I am a certified scrum master.', resumeBackend, ''), ['scrum', 'certification Scrum Master', 'certified'])
+  // Known acronyms are caught even when the job title would hide them from the name check.
+  assert.deepEqual(findUnsupportedClaims('I hold the PMP and ACLS.', resumeBackend, '', { jobTitle: 'Project Manager (PMP, ACLS)', company: 'X' }), [
+    'certification PMP',
+    'certification ACLS',
+  ])
+  // Supported by a base line that names the same thing next to a certification word.
+  const base = '# A\n## Certifications\n- AWS Certified Solutions Architect - Associate\n- PMP (2021)\n- ACLS, BLS\n## Experience\n- Rotated TLS certificates'
+  assert.deepEqual(findUnsupportedClaims('I am AWS certified and hold the PMP.', base, ''), [])
+  assert.deepEqual(findUnsupportedClaims('Certified in ACLS and BLS.', base, ''), [])
+  assert.deepEqual(findUnsupportedClaims('AWS Certified Solutions Architect', base, ''), [])
+  assert.deepEqual(findUnsupportedClaims('Rotated TLS certificates every quarter.', base, ''), [])
+  // But not a different one (here also an unsupported skill, reported once).
+  assert.deepEqual(findUnsupportedClaims('I am certified in Kubernetes.', base, ''), ['kubernetes'])
+  assert.deepEqual(findUnsupportedClaims('I am certified in Kafka.', base + '\n- Kafka consumers', ''), ['certification kafka'])
+})
+
+test('findUnsupportedClaims: a "why this company" answer may name the company\'s field, not claim it', () => {
+  const job = 'Senior Backend Engineer\nGlobex Health\nGlobex Health builds healthcare software for clinics.\nRequirements:\n- Node.js and PostgreSQL\n- Experience with Epic integrations'
+  const opts = { jobTitle: 'Senior Backend Engineer', company: 'Globex Health', question: 'Why do you want to work at Globex Health?' }
+  const answer = 'Healthcare is a field I care about, and Globex Health builds software that helps clinics every day.'
+  // Without the question (or for another question) "healthcare" is a claim, as before.
+  assert.deepEqual(findUnsupportedClaims(answer, resumeBackend, job, { jobTitle: opts.jobTitle, company: opts.company }), ['healthcare'])
+  assert.deepEqual(findUnsupportedClaims(answer, resumeBackend, job, { ...opts, question: 'Tell us about a project you are proud of' }), ['healthcare'])
+  for (const q of [opts.question, 'Why do you want to work here?', 'Why Globex Health?', 'What interests you about this role?', 'Why are you interested in this position? *']) {
+    assert.deepEqual(findUnsupportedClaims(answer, resumeBackend, job, { ...opts, question: q }), [], q)
+  }
+  // Claims about the candidate are still checked in such answers.
+  assert.deepEqual(findUnsupportedClaims('I want to join Globex Health because I have built Epic integrations for clinics.', resumeBackend, job, opts), ['epic'])
+  assert.deepEqual(
+    findUnsupportedClaims('I want to join Globex Health because my background is in Healthcare, and I hold an MBA.', resumeBackend, job, opts),
+    ['healthcare', 'degree MBA'],
+  )
+  assert.deepEqual(findUnsupportedClaims('Healthcare matters to me; I am a certified Lead Engineer.', resumeFrontend, job, opts), ['title Lead', 'certified'])
+  assert.deepEqual(findUnsupportedClaims('Healthcare matters to me, and the Senior Backend Engineer role fits.', resumeFrontend, job, opts), [])
+})
+
+test('restoreFigureSpelling: figures go back to the base resume\'s spelling', () => {
+  assert.equal(restoreFigureSpelling('Designed APIs used by four internal teams', resumeBackend), 'Designed APIs used by 4 internal teams')
+  assert.equal(restoreFigureSpelling('Moved twelve services to Kubernetes', resumeBackend), 'Moved 12 services to Kubernetes')
+  assert.equal(restoreFigureSpelling('reducing database load by 35 %', resumeBackend), 'reducing database load by 35%')
+  assert.equal(restoreFigureSpelling('reducing database load by 35 percent', resumeBackend), 'reducing database load by 35%')
+  assert.equal(restoreFigureSpelling('reducing load by thirty-five percent', resumeBackend), 'reducing load by 35%')
+  // Number words the base spells too, other uses of a number, and phrases that are not figures stay.
+  assert.equal(restoreFigureSpelling('Mentored three junior engineers', resumeBackend), 'Mentored three junior engineers')
+  assert.equal(restoreFigureSpelling('Owned four services', resumeBackend), 'Owned four services')
+  assert.equal(restoreFigureSpelling('One of the first hires, in a team of one', '- Built 1 service\n- 1 of 3 founders'), 'One of the first hires, in a team of one')
+  assert.equal(restoreFigureSpelling('grew 35 percent', 'grew 35 percent and 35%'), 'grew 35 percent')
+  for (const [draft, base] of [[resumeBackend, resumeBackend], [resumeMarketing, resumeMarketing], [tailoredClean, resumeFrontend], [tailoredVague, resumeBackend]]) {
+    assert.equal(restoreFigureSpelling(draft, base), draft)
+  }
+})
+
+test('findMovedClaims: a skill moved under a different role is caught', () => {
+  const moved = resumeBackend.replace(
+    '- Wrote unit tests with Jest and raised coverage from 40% to 85%',
+    '- Wrote unit tests with Jest and raised coverage from 40% to 85%\n- Built Helm charts for the order services',
+  )
+  assert.deepEqual(findMovedClaims(moved, resumeBackend), ['moved "helm" to "Software Engineer, Cartwheel Commerce (2018 - 2021)"'])
+  const base = '# A\n## Experience\n### Analyst, Acme (2019 - 2021)\n- Built Epic reports\n### Analyst, Beta (2021 - 2023)\n- Built dashboards in Tableau\n## Skills\n- SQL, Kafka'
+  const epic = base.replace('- Built dashboards in Tableau', '- Built dashboards in Tableau\n- Built Epic reports for clinics')
+  assert.deepEqual(findMovedClaims(epic, base), ['moved "epic" to "Analyst, Beta (2021 - 2023)"'])
+  // A term the base has only in the skills list, or under the same role, is not moved.
+  assert.deepEqual(findMovedClaims(base.replace('in Tableau', 'in Tableau fed by Kafka'), base), [])
+  assert.deepEqual(findMovedClaims(base.replace('- Built Epic reports\n', '- Built Epic reports with SQL\n'), base), [])
+  // The real drafts and resumes: nothing moved.
+  assert.deepEqual(findMovedClaims(resumeBackend, resumeBackend), [])
+  assert.deepEqual(findMovedClaims(resumeMarketing, resumeMarketing), [])
+  assert.deepEqual(findMovedClaims(tailoredClean, resumeFrontend), [])
+  assert.deepEqual(findMovedClaims(tailoredFabricated, resumeFrontend), [])
+  assert.deepEqual(findMovedClaims(tailoredVague, resumeBackend), [])
+  assert.deepEqual(findMovedClaims(vagueResume, resumeBackend), [])
 })

@@ -5,7 +5,120 @@ import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { Button, Card, Textarea, Label, Input, Badge } from "@/components/ui";
+import { Button, Textarea, Label, Input, Badge, Notice, PageHeader, Panel, Skeleton } from "@/components/ui";
+import {
+  ButtonSpinner,
+  GradeMark,
+  ICON,
+  Icon,
+  LABEL,
+  LINK_BUTTON,
+  SectionLabel,
+  ToolsPageSkeleton,
+  enter,
+} from "@/components/tools-ui";
+
+interface Evaluation {
+  score?: unknown;
+  summary?: unknown;
+  pros?: unknown;
+  cons?: unknown;
+  salary?: unknown;
+  recommendation?: unknown;
+}
+
+/** The result is kept as the same JSON text as before (Save to tracker reads it); this only reads it for display. */
+function parseEvaluation(text: string): Evaluation | null {
+  if (!text.trim().startsWith("{")) return null;
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Evaluation) : null;
+  } catch {
+    return null;
+  }
+}
+
+function asText(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  return typeof v === "string" ? v : JSON.stringify(v);
+}
+
+function asList(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map(asText).filter(Boolean);
+  const t = asText(v);
+  return t ? [t] : [];
+}
+
+function EvaluationView({ ev }: { ev: Evaluation }) {
+  const score = asText(ev.score);
+  const summary = asText(ev.summary);
+  const pros = asList(ev.pros);
+  const cons = asList(ev.cons);
+  const salary = asText(ev.salary);
+  const recommendation = asText(ev.recommendation);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-start gap-4 sm:gap-5">
+        {score && <GradeMark grade={score} size="lg" label="Fit" />}
+        <div className="min-w-0 flex-1">
+          <p className={LABEL}>Summary</p>
+          <p className="mt-1.5 font-display text-lg font-semibold leading-snug tracking-tight text-ctp-text break-words sm:text-xl">
+            {summary || "—"}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-px overflow-hidden rounded-xl border border-ctp-surface1 bg-ctp-surface1 md:grid-cols-2">
+        <div className="bg-ctp-base p-4 sm:p-5">
+          <SectionLabel as="h3" tone="green" className="mb-3">
+            Pros <span className="tabular-nums text-ctp-subtext0">({pros.length})</span>
+          </SectionLabel>
+          {pros.length ? (
+            <ul className="space-y-2.5">
+              {pros.map((p, i) => (
+                <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed text-ctp-subtext1 break-words">
+                  <Icon d={ICON.plus} className="mt-0.5 h-4 w-4 text-ctp-green" />
+                  <span className="min-w-0">{p}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-ctp-subtext0">None listed.</p>
+          )}
+        </div>
+        <div className="bg-ctp-base p-4 sm:p-5">
+          <SectionLabel as="h3" tone="peach" className="mb-3">
+            Cons <span className="tabular-nums text-ctp-subtext0">({cons.length})</span>
+          </SectionLabel>
+          {cons.length ? (
+            <ul className="space-y-2.5">
+              {cons.map((c, i) => (
+                <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed text-ctp-subtext1 break-words">
+                  <Icon d={ICON.minus} className="mt-0.5 h-4 w-4 text-ctp-peach" />
+                  <span className="min-w-0">{c}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-ctp-subtext0">None listed.</p>
+          )}
+        </div>
+      </div>
+
+      <dl className="grid gap-px overflow-hidden rounded-xl border border-ctp-surface1 bg-ctp-surface1 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="bg-ctp-base p-4 sm:p-5">
+          <dt className={LABEL}>Salary</dt>
+          <dd className="mt-1.5 font-mono text-sm tabular-nums text-ctp-text break-words">{salary || "—"}</dd>
+        </div>
+        <div className="bg-ctp-base p-4 sm:p-5">
+          <dt className={LABEL}>Recommendation</dt>
+          <dd className="mt-1.5 text-sm leading-relaxed text-ctp-text break-words">{recommendation || "—"}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
 
 function EvaluateForm() {
   const { data: session, isPending } = useSession();
@@ -35,19 +148,13 @@ function EvaluateForm() {
       fetch("/api/profile")
         .then((r) => r.json())
         .then((d) => {
-          if (d.resume_text) setUserProfile(d.resume_text);
+          if (d.resume) setUserProfile(d.resume);
         })
         .catch(() => {});
     }
   }, [session]);
 
-  if (isPending) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  if (isPending) return <ToolsPageSkeleton />;
 
   if (!session) return null;
 
@@ -153,122 +260,153 @@ function EvaluateForm() {
     }
   }
 
+  const evaluation = result ? parseEvaluation(result) : null;
+  const resultIsError = !!result && !evaluation && result.startsWith("Error:");
+
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold">Evaluate Job Offer</h1>
-        <p className="text-ctp-subtext0 mt-1">
-          Paste a job URL or description to get an A-F evaluation
-        </p>
-        {remainingFree !== null && remainingFree > 0 && (
-          <Badge color="green" className="mt-2">
-            {remainingFree} free evaluation{remainingFree !== 1 ? "s" : ""} remaining
-          </Badge>
-        )}
-        {isFreeTier && remainingFree === 0 && (
-          <Badge color="red" className="mt-2">
-            Free tier exhausted
-          </Badge>
-        )}
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <PageHeader
+        className="animate-enter"
+        eyebrow="Fit check"
+        title="Evaluate Job Offer"
+        subtitle="Paste a job URL or description to get an A-F evaluation"
+      />
+      {((remainingFree !== null && remainingFree > 0) || (isFreeTier && remainingFree === 0)) && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {remainingFree !== null && remainingFree > 0 && (
+            <Badge color="green">
+              <span className="tabular-nums">{remainingFree}</span> free evaluation{remainingFree !== 1 ? "s" : ""} remaining
+            </Badge>
+          )}
+          {isFreeTier && remainingFree === 0 && <Badge color="red">Free tier exhausted</Badge>}
+        </div>
+      )}
+
+      <div {...enter(1)} className="animate-enter mt-8">
+        <Panel padding="none">
+          <div className="space-y-6 p-5 sm:p-6">
+            <div>
+              <Label htmlFor="url">
+                Job URL <span className="font-normal text-ctp-subtext0">(Firecrawl will scrape it automatically)</span>
+              </Label>
+              <Input
+                id="url"
+                type="url"
+                placeholder="https://www.linkedin.com/jobs/view/..."
+                value={jobUrl}
+                onChange={(e) => setJobUrl(e.target.value)}
+                disabled={loading}
+                className="font-mono disabled:opacity-50"
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="jd">
+                Job Description <span className="font-normal text-ctp-subtext0">(paste if no URL, or to supplement)</span>
+              </Label>
+              <Textarea
+                id="jd"
+                rows={10}
+                placeholder="Paste the full job description here..."
+                value={jobDescription}
+                onChange={(e) => setJobDescription(e.target.value)}
+                disabled={loading}
+                className="disabled:opacity-50"
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="profile">
+                Your Resume <span className="font-normal text-ctp-subtext0">(auto-loaded from Profile — edit here to override)</span>
+              </Label>
+              <Textarea
+                id="profile"
+                rows={6}
+                placeholder="Paste your CV or experience summary..."
+                value={userProfile}
+                onChange={(e) => setUserProfile(e.target.value)}
+                disabled={loading}
+                className="disabled:opacity-50"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-ctp-surface1 bg-ctp-crust/40 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <p className="text-xs text-ctp-subtext0">Scores run from A (strong fit) to F.</p>
+            <Button
+              onClick={handleEvaluate}
+              disabled={loading || (!jobDescription.trim() && !jobUrl.trim())}
+              size="lg"
+              className="w-full sm:w-auto sm:min-w-[160px]"
+            >
+              {loading ? <ButtonSpinner /> : <Icon d={ICON.gauge} />}
+              {loading ? "Evaluating..." : "Evaluate"}
+            </Button>
+          </div>
+        </Panel>
       </div>
 
-      <div className="space-y-6">
-        <div>
-          <Label htmlFor="url">Job URL (Firecrawl will scrape it automatically)</Label>
-          <Input
-            id="url"
-            type="url"
-            placeholder="https://www.linkedin.com/jobs/view/..."
-            value={jobUrl}
-            onChange={(e) => setJobUrl(e.target.value)}
-            disabled={loading}
-          />
-        </div>
-
-        <div>
-          <Label htmlFor="jd">Job Description (paste if no URL, or to supplement)</Label>
-          <Textarea
-            id="jd"
-            rows={10}
-            placeholder="Paste the full job description here..."
-            value={jobDescription}
-            onChange={(e) => setJobDescription(e.target.value)}
-            disabled={loading}
-          />
-        </div>
-
-        <div>
-          <Label htmlFor="profile">
-            Your Resume (auto-loaded from Profile — edit here to override)
-          </Label>
-          <Textarea
-            id="profile"
-            rows={6}
-            placeholder="Paste your CV or experience summary..."
-            value={userProfile}
-            onChange={(e) => setUserProfile(e.target.value)}
-            disabled={loading}
-          />
-        </div>
-
+      <div className="mt-6 space-y-6 empty:hidden">
         {/* Error Display */}
         {error && (
-          <Card className="border-ctp-red">
-            <div className="flex items-start gap-3">
-              <span className="text-ctp-red text-xl">⚠️</span>
-              <div className="flex-1">
-                <p className="text-ctp-red font-medium">{error}</p>
-                {requiresApiKey && (
-                  <div className="mt-3">
-                    <Link href="/settings">
-                      <Button variant="secondary" size="sm">
-                        Go to Settings →
-                      </Button>
-                    </Link>
-                  </div>
-                )}
-              </div>
-            </div>
-          </Card>
+          <Notice tone="error" title={error}>
+            {requiresApiKey && (
+              <Link href="/settings" className={`${LINK_BUTTON} mt-2`}>
+                <Icon d={ICON.key} />
+                Go to Settings
+                <Icon d={ICON.arrow} />
+              </Link>
+            )}
+          </Notice>
         )}
 
-        <Button
-          onClick={handleEvaluate}
-          disabled={loading || (!jobDescription.trim() && !jobUrl.trim())}
-          size="lg"
-          className="w-full sm:w-auto"
-        >
-          {loading ? (
-            <span className="flex items-center gap-2">
-              <span className="w-4 h-4 border-2 border-ctp-base border-t-transparent rounded-full animate-spin" />
-              Evaluating...
-            </span>
-          ) : (
-            "Evaluate"
-          )}
-        </Button>
+        {loading && (
+          <div role="status" aria-label="Evaluating" className="rounded-xl border border-ctp-surface1 bg-ctp-mantle p-5 sm:p-6">
+            <span className="sr-only">Evaluating...</span>
+            <div className="flex items-start gap-4">
+              <Skeleton className="h-16 w-16 shrink-0 !rounded-2xl" />
+              <div className="flex-1 space-y-2.5 pt-1">
+                <Skeleton variant="line" className="w-20 !h-3" />
+                <Skeleton variant="line" className="w-full !h-5" />
+                <Skeleton variant="line" className="w-2/3 !h-5" />
+              </div>
+            </div>
+            <Skeleton className="mt-6 h-32" />
+          </div>
+        )}
 
-        {result && (
-          <Card className="mt-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Evaluation Result</h2>
-              <div className="flex gap-2">
-                {!saved ? (
-                  <Button variant="secondary" size="sm" onClick={handleSave}>
+        {result && resultIsError && <Notice tone="error">{result}</Notice>}
+
+        {result && !resultIsError && (
+          <div className="animate-enter">
+            <Panel
+              eyebrow="Evaluation"
+              title="Evaluation Result"
+              action={
+                !saved ? (
+                  <Button variant="secondary" onClick={handleSave} className="sm:!min-h-[36px] sm:!py-1.5">
                     Save to tracker
                   </Button>
                 ) : (
-                  <span className="text-sm text-ctp-green">Saved</span>
-                )}
-              </div>
-            </div>
-            <pre
-              ref={resultRef}
-              className="whitespace-pre-wrap text-sm leading-relaxed text-ctp-text bg-ctp-base rounded-lg p-4 max-h-[600px] overflow-y-auto border border-ctp-surface1"
+                  <span className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-ctp-green sm:min-h-[36px]">
+                    <Icon d={ICON.check} />
+                    Saved
+                  </span>
+                )
+              }
             >
-              {result}
-            </pre>
-          </Card>
+              {evaluation ? (
+                <EvaluationView ev={evaluation} />
+              ) : (
+                <pre
+                  ref={resultRef}
+                  className="max-h-[600px] overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-ctp-surface1 bg-ctp-base p-4 text-sm leading-relaxed text-ctp-text"
+                >
+                  {result}
+                </pre>
+              )}
+            </Panel>
+          </div>
         )}
       </div>
     </div>
@@ -277,13 +415,7 @@ function EvaluateForm() {
 
 export default function EvaluatePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center">
-          <div className="w-8 h-8 border-2 border-ctp-mauve border-t-transparent rounded-full animate-spin" />
-        </div>
-      }
-    >
+    <Suspense fallback={<ToolsPageSkeleton />}>
       <EvaluateForm />
     </Suspense>
   );

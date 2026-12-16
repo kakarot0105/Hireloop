@@ -4,6 +4,8 @@ import { headers } from "next/headers";
 import { getUserAISettings } from "@/lib/user-settings";
 import { getUserUsage, incrementCVCount, hasFreeCVRemaining, getRemainingFreeCV } from "@/lib/usage";
 import Groq from "groq-sdk";
+import { groqRequest } from "@/lib/groq-model";
+import { aiErrorView } from "@/lib/ai-errors";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -136,7 +138,7 @@ export async function POST(req: NextRequest) {
           apiKey: userSettings.apiKey || process.env.GROQ_API_KEY || "",
         });
         const completion = await groq.chat.completions.create({
-          model: userSettings.model || "llama-3.3-70b-versatile",
+          ...groqRequest(userSettings.model, 4096),
           messages: [
             {
               role: "system",
@@ -151,7 +153,6 @@ export async function POST(req: NextRequest) {
               content: `JOB DESCRIPTION:\n${jobDescription}\n\nORIGINAL RESUME:\n${cvContent}`,
             },
           ],
-          max_tokens: 4096,
           temperature: 0.4,
         });
         result = completion.choices[0].message.content || "";
@@ -171,13 +172,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("CV Generation error:", error);
-    return NextResponse.json(
-      { 
-        error: "Failed to generate CV", 
-        details: error instanceof Error ? error.message : "Unknown error",
-        usedUserKey: useUserKey 
-      },
-      { status: 500 }
-    );
+    const view = aiErrorView(error, "Failed to generate CV");
+    return NextResponse.json({ error: view.message, usedUserKey: useUserKey }, { status: view.status });
   }
 }

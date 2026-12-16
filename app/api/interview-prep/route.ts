@@ -10,6 +10,8 @@ import {
   incrementInterviewPrepCount,
 } from "@/lib/usage";
 import Groq from "groq-sdk";
+import { groqRequest } from "@/lib/groq-model";
+import { UUID_RE, readJsonObject } from "@/lib/api-input";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -20,10 +22,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { jobId } = await req.json();
+  const body = await readJsonObject(req);
+  const jobId = typeof body?.jobId === "string" ? body.jobId : "";
 
   if (!jobId) {
     return NextResponse.json({ error: "jobId is required" }, { status: 400 });
+  }
+  if (!UUID_RE.test(jobId)) {
+    return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
 
   const pool = getPool();
@@ -124,12 +130,11 @@ ${job.resume_text || "Not provided"}`;
           apiKey: userSettings.apiKey || process.env.GROQ_API_KEY || "",
         });
         const completion = await groq.chat.completions.create({
-          model: userSettings.model || "llama-3.3-70b-versatile",
+          ...groqRequest(userSettings.model, 3000),
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
-          max_tokens: 3000,
           temperature: 0.5,
         });
         content = completion.choices[0].message.content || "";

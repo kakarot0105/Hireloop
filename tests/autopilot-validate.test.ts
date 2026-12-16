@@ -3,7 +3,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {
+  DEFAULTS,
   allowRequest,
+  answerErrors,
   clampInt,
   isValidDay,
   parseSettingsInput,
@@ -13,6 +15,10 @@ import {
   stringList,
 } from '../lib/autopilot-validate.ts'
 import { extractContacts, splitFullName } from '../lib/resume-contacts.ts'
+
+test('DEFAULTS starts new users at minAts 60', () => {
+  assert.deepEqual(DEFAULTS, { dailyCap: 20, minAts: 60, minMatch: 60 })
+})
 
 test('clampInt clamps and falls back', () => {
   assert.equal(clampInt(0, 1, 50, 20), 1)
@@ -89,6 +95,60 @@ test('sanitizeAnswers keeps known keys only, with caps', () => {
   assert.equal(Object.keys(a.custom || {}).length, 50)
   assert.equal(sanitizeAnswers({ consentPrivacy: true }).consentPrivacy, true)
   assert.deepEqual(sanitizeAnswers('nope'), {})
+})
+
+test('answerErrors accepts good answers and empty optional fields', () => {
+  const good = sanitizeAnswers({
+    email: 'ada.lovelace+jobs@example.co.uk',
+    phone: '+1 (415) 555-0123',
+    linkedin: 'https://www.linkedin.com/in/ada-lovelace',
+    github: 'http://github.com/adal',
+    website: 'adalovelace.dev/portfolio',
+  })
+  assert.equal(good.website, 'https://adalovelace.dev/portfolio')
+  assert.deepEqual(answerErrors(good), [])
+  assert.deepEqual(answerErrors(sanitizeAnswers({ email: '', phone: '  ', linkedin: '', website: '' })), [])
+  assert.deepEqual(answerErrors({}), [])
+  for (const phone of ['415.555.0123', '0044 20 7946 0958', '+91-98765-43210', '1234567']) {
+    assert.deepEqual(answerErrors({ phone }), [], phone)
+  }
+})
+
+test('answerErrors names the field for bad email, phone and links', () => {
+  const fields = (raw: Record<string, unknown>) => answerErrors(sanitizeAnswers(raw)).map((e) => e.field)
+  for (const email of ['ada', 'ada@', '@example.com', 'ada@example', 'ada lovelace@example.com']) {
+    assert.deepEqual(fields({ email }), ['email'], email)
+  }
+  for (const phone of ['call me', '555-012', '+1 415 555 0123 ext 4', '1'.repeat(21), '415/555/0123']) {
+    assert.deepEqual(fields({ phone }), ['phone'], phone)
+  }
+  for (const url of [
+    'javascript:alert(1)',
+    'JavaScript:alert(document.cookie)',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://example.com/cv',
+    'mailto:ada@example.com',
+    'https://localhost',
+    'https://user:pass@example.com',
+    'https://',
+  ]) {
+    assert.deepEqual(fields({ linkedin: url, github: url, website: url }), ['linkedin', 'github', 'website'], url)
+  }
+  const [err] = answerErrors(sanitizeAnswers({ linkedin: 'javascript:alert(1)' }))
+  assert.match(err.message, /^LinkedIn:/)
+})
+
+test('parseSettingsInput rejects bad answers with a message naming the field', () => {
+  assert.deepEqual(parseSettingsInput({ answers: { phone: 'call me maybe' } }), {
+    ok: false,
+    error: 'Phone: use only digits, spaces and + - ( ) . with 7 to 20 digits.',
+  })
+  const r = parseSettingsInput({ answers: { website: 'data:text/html,hi' } })
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.match(r.error, /^Website:/)
+  const ok = parseSettingsInput({ answers: { email: 'ada@example.com', linkedin: 'linkedin.com/in/ada' } })
+  assert.ok(ok.ok)
+  if (ok.ok) assert.equal(ok.value.answers?.linkedin, 'https://linkedin.com/in/ada')
 })
 
 test('planConsent: enabling needs consent, withdrawing turns off', () => {

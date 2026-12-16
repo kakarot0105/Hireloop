@@ -9,6 +9,8 @@ import {
   incrementTailorCount,
 } from "@/lib/usage";
 import Groq from "groq-sdk";
+import { groqRequest } from "@/lib/groq-model";
+import { UUID_RE } from "@/lib/api-input";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -175,12 +177,11 @@ ${job.resume_text}`;
           apiKey: resolvedApiKey,
         });
         const completion = await groq.chat.completions.create({
-          model: userSettings.model || "llama-3.3-70b-versatile",
+          ...groqRequest(userSettings.model, 8192),
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
-          max_tokens: 8192,
           temperature: 0.4,
         });
         const content = completion.choices[0].message.content || "";
@@ -250,6 +251,9 @@ export async function POST(
   }
 
   const { jobId } = await params;
+  if (!UUID_RE.test(jobId)) {
+    return NextResponse.json({ error: "Job not found" }, { status: 404 });
+  }
   const result = await executeTailoring(jobId, session.user.id);
   
   if (result.error) {
