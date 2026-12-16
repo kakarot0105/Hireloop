@@ -110,7 +110,11 @@ export default function SearchPage() {
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        setError("The search took too long or the server did not answer. Please try again.");
+        return;
+      }
 
       if (!res.ok) {
         setError(data.message || data.error || "Search failed");

@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getPool } from "@/lib/db";
 import { getUserApiKey } from "@/lib/user-settings";
+import { decodeEntities, matchesLocation, scoreJob } from "@/lib/search-match";
 import { getUserUsage, incrementSearchCount, hasFreeSearchesRemaining, getRemainingFreeSearches } from "@/lib/usage";
 
 interface ScrapedJob {
@@ -15,83 +16,19 @@ interface ScrapedJob {
   job_type: string;
 }
 
-// Country → region/state/city aliases for location matching
-const COUNTRY_ALIASES: Record<string, string[]> = {
-  "united states": ["usa", "us", "u.s.", "united states of america", "alabama","alaska","arizona","arkansas","california","colorado","connecticut","delaware","florida","georgia","hawaii","idaho","illinois","indiana","iowa","kansas","kentucky","louisiana","maine","maryland","massachusetts","michigan","minnesota","mississippi","missouri","montana","nebraska","nevada","new hampshire","new jersey","new mexico","new york","north carolina","north dakota","ohio","oklahoma","oregon","pennsylvania","rhode island","south carolina","south dakota","tennessee","texas","utah","vermont","virginia","washington","west virginia","wisconsin","wyoming","al","ak","az","ar","ca","co","ct","de","fl","ga","hi","id","il","in","ia","ks","ky","la","me","md","ma","mi","mn","ms","mo","mt","ne","nv","nh","nj","nm","ny","nc","nd","oh","ok","or","pa","ri","sc","sd","tn","tx","ut","vt","va","wa","wv","wi","wy"],
-  "united kingdom": ["uk","u.k.","great britain","england","scotland","wales","northern ireland","london","manchester","birmingham","leeds","glasgow","liverpool","edinburgh"],
-  "canada": ["ca","ontario","quebec","british columbia","alberta","manitoba","saskatchewan","nova scotia","toronto","vancouver","montreal","calgary","ottawa"],
-  "germany": ["de","deutschland","berlin","munich","hamburg","frankfurt","cologne","stuttgart","düsseldorf"],
-  "australia": ["au","new south wales","victoria","queensland","western australia","south australia","sydney","melbourne","brisbane","perth","adelaide"],
-  "india": ["in","maharashtra","karnataka","delhi","tamil nadu","telangana","mumbai","bangalore","bengaluru","hyderabad","chennai","pune","new delhi"],
-  "france": ["fr","paris","lyon","marseille","toulouse","bordeaux","île-de-france"],
-  "netherlands": ["nl","amsterdam","rotterdam","the hague","utrecht"],
-  "singapore": ["sg"],
-  "japan": ["jp","tokyo","osaka","kyoto"],
-  "brazil": ["br","são paulo","rio de janeiro","brasília"],
-  "ireland": ["ie","dublin","cork","galway"],
-  "sweden": ["se","stockholm","gothenburg","malmö"],
-  "switzerland": ["ch","zurich","geneva","basel","bern"],
-  "uae": ["united arab emirates","dubai","abu dhabi","sharjah"],
-  "spain": ["es","madrid","barcelona","seville","valencia"],
-  "italy": ["it","rome","milan","naples","turin"],
-  "poland": ["pl","warsaw","krakow","wroclaw","gdansk"],
-};
+// The server cuts page requests off at 60 seconds (nginx proxy_read_timeout),
+// so every source must answer, or be given up on, well before that.
+const APIFY_RUN_SECONDS = 40;
+const APIFY_TIMEOUT_MS = 45_000;
+const FREE_SOURCE_TIMEOUT_MS = 25_000;
 
-// Score a job's relevance to the search role (higher = better match)
-function scoreJob(job: ScrapedJob, role: string): number {
-  const roleLower = role.toLowerCase();
-  const keywords = roleLower.split(/\s+/).filter(w => w.length > 2);
-  const title = job.title.toLowerCase();
-  const fullText = `${job.title} ${job.description}`.toLowerCase();
-
-  // Exact phrase match in title — best possible
-  if (title.includes(roleLower)) return 100;
-
-  // All keywords in title
-  if (keywords.every(kw => title.includes(kw))) return 80;
-
-  // Most keywords in title (>= 60%)
-  const titleMatches = keywords.filter(kw => title.includes(kw)).length;
-  if (keywords.length > 0 && titleMatches / keywords.length >= 0.6) return 60 + (titleMatches / keywords.length) * 20;
-
-  // All keywords in full text + at least one in title
-  if (keywords.every(kw => fullText.includes(kw)) && keywords.some(kw => title.includes(kw))) return 40;
-
-  // All keywords in full text
-  if (keywords.every(kw => fullText.includes(kw))) return 20;
-
-  return 0;
-}
-
-// Check if a job is relevant to the search query (score > 0)
-function isRelevantJob(job: ScrapedJob, role: string): boolean {
-  return scoreJob(job, role) > 0;
-}
-
-// Check if a job matches the requested location
-function matchesLocation(job: ScrapedJob, location: string): boolean {
-  if (!location || location.toLowerCase().includes("remote") || location.toLowerCase().includes("any")) return true;
-  const jobLoc = job.location.toLowerCase();
-  const requestedLoc = location.toLowerCase();
-
-  // Always include fully remote jobs
-  if (jobLoc.includes("remote") || jobLoc.includes("anywhere") || jobLoc.includes("worldwide")) return true;
-
-  // Direct match
-  if (jobLoc.includes(requestedLoc) || requestedLoc.includes(jobLoc)) return true;
-
-  // Country alias match — e.g. "United States" matches "New York, NY"
-  const aliases = COUNTRY_ALIASES[requestedLoc] || [];
-  if (aliases.some(alias => jobLoc.includes(alias))) return true;
-
-  // Reverse: check if job location matches any alias of the requested country
-  for (const [country, countryAliases] of Object.entries(COUNTRY_ALIASES)) {
-    if (requestedLoc.includes(country) || country.includes(requestedLoc)) {
-      if (countryAliases.some(alias => jobLoc.includes(alias))) return true;
-    }
-  }
-
-  return false;
+/** A source that takes too long counts as having found nothing. */
+function within(ms: number, jobs: Promise<ScrapedJob[]>): Promise<ScrapedJob[]> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<ScrapedJob[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), ms);
+  });
+  return Promise.race([jobs, late]).finally(() => clearTimeout(timer));
 }
 
 // ─── Apify: exact port of JobBot's run_apify_actor ───────────────────────────
@@ -101,12 +38,12 @@ function matchesLocation(job: ScrapedJob, location: string): boolean {
 async function runApifyActor(actorId: string, inputPayload: object, apiKey: string): Promise<any[]> {
   try {
     // run-sync-get-dataset-items: runs actor and returns items in one call
-    const url = `https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?token=${apiKey}&timeout=60&memory=128&format=json&clean=1`;
+    const url = `https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?token=${apiKey}&timeout=${APIFY_RUN_SECONDS}&memory=128&format=json&clean=1`;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(inputPayload),
-      signal: AbortSignal.timeout(70000),
+      signal: AbortSignal.timeout(APIFY_TIMEOUT_MS),
     });
     if (!res.ok) {
       console.error(`Apify actor ${actorId} HTTP ${res.status}:`, await res.text().catch(() => ""));
@@ -507,7 +444,7 @@ async function scrapeWithRemotive(role: string, location: string): Promise<Scrap
         const url = String(j.url || "").trim();
         if (!title || !url || seenUrls.has(url)) continue;
         // When using no-filter fallback, check relevance
-        if (!term && !isRelevantJob({ title, description: String(j.description || ""), company: String(j.company_name || ""), location: "", salary: "", url, job_type: "" }, role)) continue;
+        if (!term && scoreJob({ title, location: "", description: String(j.description || "") }, role) === 0) continue;
         seenUrls.add(url);
         allJobs.push({
           title: title.substring(0, 200),
@@ -556,7 +493,7 @@ async function scrapeWithJobicy(role: string, location: string): Promise<Scraped
       const url = String(j.url || "").trim();
       if (!title || !url) continue;
       // Filter by relevance - at least one keyword must match
-      if (!isRelevantJob({ title, description: String(j.jobExcerpt || ""), company: String(j.companyName || ""), location: "", salary: "", url, job_type: "" }, role)) continue;
+      if (scoreJob({ title, location: "", description: String(j.jobExcerpt || "") }, role) === 0) continue;
       const salaryMin = j.salaryMin ? Number(j.salaryMin) : 0;
       const salaryMax = j.salaryMax ? Number(j.salaryMax) : 0;
       const currency = String(j.salaryCurrency || "USD");
@@ -604,13 +541,6 @@ export async function POST(req: NextRequest) {
     const hasFreeRemaining = hasFreeSearchesRemaining(usage);
     const remainingFree = getRemainingFreeSearches(usage);
 
-    // After free tier: still allow keyless free scrapers; only gate server Apify.
-    // Users with their own Apify key keep full access.
-    const allowServerApify = hasFreeRemaining || hasUserProvidedKey;
-
-    let allJobs: ScrapedJob[] = [];
-    let usedUserKey = false;
-    let usedScraper = "";
     let freeTierNote: string | undefined;
 
     if (!hasUserProvidedKey && !hasFreeRemaining) {
@@ -618,49 +548,39 @@ export async function POST(req: NextRequest) {
         "Free Apify-backed searches are exhausted. Using free public scrapers. Add your own Apify key in Settings for LinkedIn coverage.";
     }
 
-    // 1. Try user-provided Apify key first
-    if (userApifyKey && (scraper === "auto" || scraper === "apify")) {
-      console.log("Trying Apify with user key...");
-      allJobs = await scrapeWithApify(userApifyKey, role, loc);
-      usedUserKey = true;
-      if (allJobs.length > 0) usedScraper = "apify";
-    }
+    // Apify (the user's own key, else the server's while free searches last) and
+    // the free sources run at the same time, so a slow Apify run cannot use up
+    // the time the free sources need.
+    const apifyKey =
+      scraper === "auto" || scraper === "apify"
+        ? userApifyKey || (hasFreeRemaining ? serverApifyKey : undefined)
+        : undefined;
+    const useFree = scraper === "auto" || scraper === "remotive" || scraper === "jobicy";
+    const usedUserKey = !!userApifyKey && apifyKey === userApifyKey;
 
-    // 2. Try server Apify key (free tier only)
-    if (
-      allJobs.length === 0 &&
-      serverApifyKey &&
-      allowServerApify &&
-      hasFreeRemaining &&
-      (scraper === "auto" || scraper === "apify")
-    ) {
-      console.log("Trying Apify with server key...");
-      allJobs = await scrapeWithApify(serverApifyKey, role, loc);
-      if (allJobs.length > 0) usedScraper = "apify";
+    const free = useFree
+      ? [
+          scrapeRemoteOK(role),
+          scrapeJSearch(role, loc),
+          scrapeArbeitnow(role),
+          scrapeFindWork(role),
+          scrapeLinkedInPublic(role, loc),
+          scrapeIndeedRSS(role, loc),
+          scrapeWithRemotive(role, loc),
+          scrapeWithJobicy(role, loc),
+        ]
+      : [];
+    const [apifyResult, ...freeResults] = await Promise.allSettled([
+      apifyKey ? scrapeWithApify(apifyKey, role, loc) : Promise.resolve<ScrapedJob[]>([]),
+      ...free.map((jobs) => within(FREE_SOURCE_TIMEOUT_MS, jobs)),
+    ]);
+    const apifyJobs = apifyResult.status === "fulfilled" ? apifyResult.value : [];
+    const allJobs: ScrapedJob[] = [...apifyJobs];
+    for (const result of freeResults) {
+      if (result.status === "fulfilled") allJobs.push(...result.value);
     }
-
-    // 3. Run ALL free scrapers in parallel for maximum results
-    if (allJobs.length === 0 && (scraper === "auto" || scraper === "remotive" || scraper === "jobicy")) {
-      console.log("Trying all free scrapers in parallel...");
-      const results = await Promise.allSettled([
-        scrapeRemoteOK(role),
-        scrapeJSearch(role, loc),
-        scrapeArbeitnow(role),
-        scrapeFindWork(role),
-        scrapeLinkedInPublic(role, loc),
-        scrapeIndeedRSS(role, loc),
-        scrapeWithRemotive(role, loc),
-        scrapeWithJobicy(role, loc),
-      ]);
-      const sources: string[] = [];
-      for (const result of results) {
-        if (result.status === "fulfilled" && result.value.length > 0) {
-          allJobs.push(...result.value);
-        }
-      }
-      console.log(`All free scrapers combined: ${allJobs.length} jobs`);
-      usedScraper = "multi-source";
-    }
+    const usedScraper = useFree ? "multi-source" : "apify";
+    console.log(`Search sources: ${apifyJobs.length} from Apify, ${allJobs.length} in all`);
 
     if (allJobs.length === 0) {
       return NextResponse.json(
@@ -673,6 +593,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    for (const j of allJobs) {
+      j.title = decodeEntities(j.title);
+      j.company = decodeEntities(j.company);
+      j.location = decodeEntities(j.location);
+    }
+
     // Deduplicate by URL
     const seen = new Set<string>();
     const uniqueJobs = allJobs.filter((j) => {
@@ -682,7 +608,7 @@ export async function POST(req: NextRequest) {
     });
 
     // Final relevance filter — only keep jobs matching search keywords
-    let relevantJobs = uniqueJobs.filter(j => isRelevantJob(j, role));
+    let relevantJobs = uniqueJobs.filter(j => scoreJob(j, role) > 0);
     console.log(`Relevance filter: ${uniqueJobs.length} → ${relevantJobs.length} jobs`);
 
     // Apply location filter
@@ -761,7 +687,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       jobs,
       usedUserKey,
-      scraper: usedScraper || "unknown",
+      scraper: usedScraper,
       remainingFreeSearches: hasUserProvidedKey ? null : Math.max(0, remainingFree - 1),
       freeTier: !hasUserProvidedKey,
       ...(freeTierNote ? { notice: freeTierNote } : {}),
